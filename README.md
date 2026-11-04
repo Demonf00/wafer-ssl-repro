@@ -14,21 +14,21 @@ How much can unlabeled wafer data improve classification of rare defects under s
 
 Install CUDA-compatible PyTorch first (Windows / RTX 5070 Ti instructions below). Then:
 
-\`\`\`powershell
+```powershell
 pip install -e ".[notebook,download]"
 jupyter lab
-\`\`\`
+```
 
-Open Jupyter from the **repository root**, open \`main.ipynb\`, set \`USE_DEMO_DATA\` only for synthetic smoke tests, and set \`RUN_TRAINING=True\` to explicitly start model training. Dataset files must already be prepared with the commands below. All checkpoints, metrics and figures remain local and gitignored.
+Open Jupyter from the **repository root**, open `main.ipynb`, set `USE_DEMO_DATA` only for synthetic smoke tests, and set `RUN_TRAINING=True` to explicitly start model training. Dataset files must already be prepared with the commands below. All checkpoints, metrics and figures remain local and gitignored.
 
 Additional notebooks: [dataset analysis](notebooks/01_dataset_eda.ipynb) and [cross-experiment comparison](notebooks/02_compare_runs.ipynb). See [notebook guide](docs/NOTEBOOKS.md).
 
 For a **repeatable grid of experiments and seeds** (dry-run by default):
 
-\`\`\`powershell
+```powershell
 python scripts/run_matrix.py --only supervised_10pct,fixmatch_matched --seeds 42 123 456 --amp
 # Add --execute only when the commands and available GPU time look right.
-\`\`\`
+```
 
 > Data splits, labeled fractions, priors, seed values and backbone differences matter. Do not tune on test metrics, and do not call the two-head prototype an exact DHCNN reproduction.
 
