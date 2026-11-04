@@ -76,3 +76,38 @@ def test_matrix_cli_dry_run_without_dataset():
     ], cwd=ROOT, capture_output=True, text=True, check=True)
     assert "DRY RUN" in result.stdout
     assert result.stdout.count("scripts") >= 4
+
+
+def test_reporting_plots_render_headless(tmp_path):
+    import matplotlib
+    matplotlib.use("Agg", force=True)
+    import matplotlib.pyplot as plt
+    from wafer_ssl.reporting import (
+        plot_history, plot_confusion, plot_class_f1, plot_comparison
+    )
+
+    run_dir = tmp_path / "baseline"
+    run_dir.mkdir()
+    (run_dir / "protocol.json").write_text(json.dumps({
+        "method": "supervised", "backbone": "resnet18", "seed": 42,
+        "label_fraction": 0.1, "unlabeled_source": "controlled",
+    }), encoding="utf8")
+    (run_dir / "history.json").write_text(json.dumps([
+        {"epoch": 1, "train": {"loss": 1.0}, "val": {"macro_f1": 0.2}},
+        {"epoch": 2, "train": {"loss": 0.7}, "val": {"macro_f1": 0.5}},
+    ]), encoding="utf8")
+    (run_dir / "test_metrics.json").write_text(json.dumps({
+        "macro_f1": 0.5, "balanced_accuracy": 0.5, "accuracy": 0.7,
+        "confusion_matrix": np.eye(len(CLASSES), dtype=int).tolist(),
+        "report": {name: {"f1-score": 0.5} for name in CLASSES},
+    }), encoding="utf8")
+    runs = collect_runs(tmp_path)
+    for build in (
+        lambda: plot_history(run_dir),
+        lambda: plot_confusion(run_dir),
+        lambda: plot_class_f1(run_dir),
+        lambda: plot_comparison(runs),
+    ):
+        fig, _ = build()
+        fig.canvas.draw()
+        plt.close(fig)
