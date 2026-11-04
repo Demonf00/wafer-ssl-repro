@@ -31,7 +31,7 @@ def read_run(run_dir):
 def collect_runs(runs_dir="runs"):
     """Return one table row per run; self-supervised pretraining has no test metrics."""
     rows = []
-    for path in sorted(Path(runs_dir).glob("*/protocol.json")):
+    for path in sorted(Path(runs_dir).rglob("protocol.json")):
         run = read_run(path.parent)
         protocol = run["protocol"]
         metrics = run.get("test_metrics", {})
