@@ -1,0 +1,139 @@
+# Shift Happens · Wafer SSL Reproducibility
+
+**CS7643 Group Project | WM-811K | Project 4 (Reproducibility) + semi-/self-supervised learning**
+
+> **Status: experimental starter repository, not a published-paper reproduction.** The code is prepared for training but the real WM-811K results have **not** been run or verified here. The dual-head implementation is a **prototype** pending a paper-level methodological audit, not a 1:1 reconstruction of the original Dual-Head CNN.
+
+## Research question
+
+How much can unlabeled wafer data improve classification of rare defects under severe class imbalance, and how sensitive are semi-supervised methods to mismatches in labeled/unlabeled class distributions?
+
+## What's included
+
+| Method | Command | Status |
+|---|---|---|
+| Supervised ResNet-18 | `--method supervised` | Runnable baseline |
+| FixMatch-style pseudo-label + consistency | `--method fixmatch` | Runnable baseline (wafer-specific augmentation; not original author's exact pipeline) |
+| Shared ResNet-10/18 dual-head classifier | `--method dualhead --backbone resnet10` | **Research prototype; not paper-faithful DHCNN** |
+| SimCLR-style self-supervised encoder | `--method simclr-pretrain` | Runnable baseline |
+| SimCLR supervised fine-tuning | `--method simclr-finetune --init-backbone ...` | Runnable baseline |
+| Labeled/unlabeled prior mismatch | `--prior-mode matched/uniform/reversed` | Controlled synthetic splits of real labeled data |
+| Naturally unlabeled WM-811K | `--unlabeled-source real` | Supports sample/all of real unlabeled maps |
+| WM-811K loading, metrics, saved protocol | `scripts/prepare_wm811k.py`, output JSON | Included |
+
+## Setup (Windows, RTX 5070 Ti 16 GB)
+
+Requires Python 3.11, sufficient RAM/disk for a 2.1 GB pickle and multi-GB processed arrays, and a modern NVIDIA driver.
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+# Use a current CUDA-enabled build; Blackwell GPUs need appropriate sm_120 support.
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+pip install -r requirements.txt
+python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
+```
+
+If CUDA is unavailable, consult https://pytorch.org/get-started/locally/ for the currently recommended installation command. Do **not** pin an older CUDA 11/PyTorch 1.x environment for RTX 5070 Ti.
+
+### 1. Smoke test WITHOUT real data
+
+```powershell
+python scripts/make_demo_data.py
+python scripts/train.py --data-dir data/demo --method supervised --epochs 1 --steps-per-epoch 1 --batch-size 4 --cpu --output runs/demo-supervised
+pytest -q
+```
+
+`data/demo` is **synthetic toy data** for testing the pipeline only. Never use its metrics in the final project.
+
+### 2. Download the actual dataset (WM-811K)
+
+Dataset: **https://www.kaggle.com/datasets/qingyi/wm811k-wafer-map** (Kaggle lists CC0, originally Wu, Jang & Chen, 2015).
+
+Configure Kaggle credentials for the `kaggle` CLI or manually download `LSWMD.pkl` into `data/raw/`.
+
+```powershell
+python scripts/download_dataset.py
+# Full preparation needs several GB free and significant host RAM.
+python scripts/prepare_wm811k.py --input data/raw/LSWMD.pkl --out data/processed --image-size 64 --split stratified
+```
+
+The dataset **is not checked into Git**: `LSWMD.pkl` is approximately 2.1 GB, and GitHub has single-file limits. Each teammate should download it from the source using the script. `.gitignore` also excludes processed data, model weights, and private Kaggle tokens. This is intentional; raw data plus reproducible retrieval steps are the dataset delivery mechanism.
+
+For faster first trials, add `--max-unlabeled 50000` during preprocessing. **Record this choice**, because these results are not directly comparable to full-pool experiments.
+
+### 3. Train the four model paths
+
+**A. Supervised ResNet-18, 10% labeled data**
+
+```powershell
+python scripts/train.py --method supervised --label-fraction 0.1 --output runs/supervised-seed42 --amp
+```
+
+**B. FixMatch-style SSL, controlled matched prior**
+
+```powershell
+python scripts/train.py --method fixmatch --label-fraction 0.1 --unlabeled-source controlled --prior-mode matched --u-size 4096 --output runs/fixmatch-matched --amp
+```
+
+**C. Dual-head prototype (ResNet-10)**
+
+```powershell
+python scripts/train.py --method dualhead --backbone resnet10 --label-fraction 0.1 --unlabeled-source controlled --prior-mode matched --output runs/dualhead-prototype --amp
+```
+
+**D. SimCLR unlabeled pretraining then supervised fine-tuning**
+
+```powershell
+python scripts/train.py --method simclr-pretrain --unlabeled-source real --u-size 50000 --label-fraction 0.1 --output runs/simclr-pretrain --amp
+python scripts/train.py --method simclr-finetune --init-backbone runs/simclr-pretrain/best.pt --label-fraction 0.1 --output runs/simclr-finetune --amp
+```
+
+For the **full** naturally unlabeled pool, use `--unlabeled-source real --u-size 0` after preparing the full dataset. This runs more work but does not require all images to fit in GPU VRAM at once.
+
+### 4. Test the proposed extension: unlabeled class-prior shift
+
+```powershell
+python scripts/train.py --method fixmatch --prior-mode matched --output runs/fixmatch-matched --amp
+python scripts/train.py --method fixmatch --prior-mode uniform --output runs/fixmatch-uniform --amp
+python scripts/train.py --method fixmatch --prior-mode reversed --output runs/fixmatch-reversed --amp
+```
+
+Controlled U is sampled from **training-only labeled maps whose labels are hidden from training**. In scarce classes, targeting uniform/reversed priors can require replacement; `protocol.json` records the realized prior and number of unique samples. **Duplicate exposure can confound differences across priors**. Use that diagnostic and consider a smaller fixed U / restricted-class experiment before interpreting results as purely prior shift.
+
+The real 638K unlabeled maps have unknown class priors and cannot be directly constructed into a known balanced or reversed pool.
+
+### 5. Outputs and evaluation
+
+Each run saves:
+
+- `protocol.json`: seed, method, labeled fraction, unlabeled sampling strategy / duplicate diagnostic
+- `best.pt`: model checkpoint chosen using **validation macro-F1** (or contrastive loss for SimCLR)
+- `history.json`: per-epoch metrics
+- `test_metrics.json`: test macro-F1, balanced accuracy, accuracy, per-class precision/recall/F1, confusion matrix
+
+Run multiple seeds and report **macro-F1**, minority-class recall, and variation, not accuracy alone. The default is a stratified wafer-level split for a stable baseline; try `--split lot` as a separate generalization stress test, and ensure all classes are represented in evaluation splits.
+
+## What remains before claiming an actual paper reproduction
+
+1. Retrieve the complete paper and audit the Dual-Head CNN architecture, head objectives, pseudo-label selection/retraining, splits, preprocessing, and training schedule.
+2. Match the exact paper conditions and compare against the authors' reported metrics.
+3. Add at least 3 seeds, fair data budgets, matching backbone comparisons or clearly label architecture confounds.
+4. Distinguish class-prior shift, duplicated controlled-U samples and potential open-set examples in real U.
+5. Avoid tuning on the test split; retain data provenance and negative results.
+
+See [docs/REPRODUCTION.md](docs/REPRODUCTION.md), [docs/DATASET.md](docs/DATASET.md), and [docs/EXPERIMENTS.md](docs/EXPERIMENTS.md).
+
+## Key papers / code
+
+- Wu, Jang & Chen (2015), *Wafer Map Failure Pattern Recognition and Similarity Ranking for Large-Scale Data Sets*.
+- *Semi-supervised imbalanced classification of wafer bin map defects using a Dual-Head CNN* — https://doi.org/10.1016/j.eswa.2023.122301 ; original repository `M-Siyamalan/SSL-DHCNN` appears unavailable.
+- FixMatch — https://arxiv.org/abs/2001.07685; reference: https://github.com/google-research/fixmatch
+- SimCLR — https://arxiv.org/abs/2002.05709
+- USB/SemiLearn for optional comparison — https://github.com/microsoft/Semi-supervised-learning
+- ACR — https://github.com/gank0078/acr ; SimPro — https://github.com/LeapLabTHU/SimPro
+
+## Collaboration / licenses
+
+Code in this repository is MIT-licensed. External repositories and the WM-811K dataset have their own licenses; **no third-party implementation is copied/vendorized here**. Cite external work accurately. The raw dataset is downloaded directly from its original public source.

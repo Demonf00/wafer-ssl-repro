@@ -1,0 +1,8 @@
+experiment,method,label_fraction,u_source,prior,backbone,seed,status
+supervised_10pct,supervised,0.1,controlled,matched,resnet18,42,planned
+fixmatch_matched,fixmatch,0.1,controlled,matched,resnet18,42,planned
+fixmatch_uniform,fixmatch,0.1,controlled,uniform,resnet18,42,planned
+fixmatch_reversed,fixmatch,0.1,controlled,reversed,resnet18,42,planned
+dualhead_prototype,dualhead,0.1,controlled,matched,resnet10,42,planned
+simclr_pretrain,simclr-pretrain,0.1,real,matched,resnet18,42,planned
+simclr_finetune,simclr-finetune,0.1,controlled,matched,resnet18,42,planned

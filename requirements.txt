@@ -1,0 +1,4 @@
+# Install CUDA-compatible torch and torchvision first for RTX 5070 Ti.
+-e .
+pytest>=8
+kaggle>=1.6

@@ -1,0 +1,212 @@
+"""Training loops for supervised, FixMatch-style SSL, dual-head prototype, SimCLR.
+
+Research caveats: Dual-head is not a verified 1:1 reproduction of Manivannan's
+Dual-Head CNN; FixMatch is a transparent, compact implementation with a
+wafer-specific augmentation policy and may differ from original benchmarks.
+"""
+from contextlib import nullcontext
+from itertools import cycle
+from pathlib import Path
+import json
+import random
+import numpy as np
+import torch
+import torch.nn.functional as F
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, classification_report, f1_score, confusion_matrix
+from torch.utils.data import DataLoader
+from .data import load_prepared, labeled_budget, make_controlled_unlabeled, WaferDataset, write_protocol
+from .models import Supervised, DualHead, SimCLR
+from .constants import CLASSES, N_CLASSES
+
+
+def setup_seed(seed):
+    random.seed(seed);np.random.seed(seed);torch.manual_seed(seed)
+    if torch.cuda.is_available(): torch.cuda.manual_seed_all(seed)
+
+
+def evaluation(model, loader, device):
+    model.eval(); ys=[]; pred=[]
+    with torch.inference_mode():
+        for x,y in loader:
+            p=model(x.to(device)).argmax(dim=1).cpu().numpy()
+            ys.extend(y.numpy()); pred.extend(p)
+    if not ys:
+        raise ValueError('Empty evaluation dataset')
+    report=classification_report(ys,pred,labels=list(range(N_CLASSES)),target_names=CLASSES,
+                                  output_dict=True,zero_division=0)
+    return {'accuracy':float(accuracy_score(ys,pred)),
+            'macro_f1':float(f1_score(ys,pred,labels=list(range(N_CLASSES)),average='macro',zero_division=0)),
+            'balanced_accuracy':float(balanced_accuracy_score(ys,pred)),
+            'report':report,'confusion_matrix':confusion_matrix(ys,pred,labels=list(range(N_CLASSES))).tolist()}
+
+
+def nt_xent(z1,z2,temp=.2):
+    """Symmetric NT-Xent contrastive loss; batch size must be >=2."""
+    if z1.shape[0]<2: raise ValueError('SimCLR batch size must be >= 2')
+    z=F.normalize(torch.cat([z1,z2],dim=0),dim=1)
+    sim=z@z.T/temp
+    n=z1.shape[0]
+    diag=torch.eye(2*n,device=z.device,dtype=torch.bool)
+    sim=sim.masked_fill(diag,torch.finfo(sim.dtype).min)
+    target=(torch.arange(2*n,device=z.device)+n)%(2*n)
+    return F.cross_entropy(sim,target)
+
+
+def make_loaders(args, arrays):
+    y=arrays['y_l'];splits=arrays['splits']
+    L,unused=labeled_budget(splits['train'],y,args.label_fraction,args.seed)
+    ds_l=WaferDataset(arrays['x_l'],L,y,'labeled')
+    ds_val=WaferDataset(arrays['x_l'],splits['val'],y,'eval')
+    ds_test=WaferDataset(arrays['x_l'],splits['test'],y,'eval')
+    def loader(ds,batch,shuffle=False,drop_last=False):
+        return DataLoader(ds,batch_size=batch,shuffle=shuffle,num_workers=args.workers,
+                          pin_memory=torch.cuda.is_available(),drop_last=drop_last)
+    loaders={'train':loader(ds_l,args.batch_size,True),
+             'val':loader(ds_val,args.batch_size),
+             'test':loader(ds_test,args.batch_size)}
+    protocol={'seed':args.seed,'label_fraction':args.label_fraction,'labeled_train_size':len(L),
+              'train_split_size':len(splits['train']),'validation_size':len(splits['val']),
+              'test_size':len(splits['test']),'method':args.method,'backbone':args.backbone,
+              'unlabeled_source':args.unlabeled_source}
+    if args.method!='supervised' and args.method!='simclr-finetune':
+        if args.unlabeled_source=='controlled':
+            U,info=make_controlled_unlabeled(unused,y,L,args.prior_mode,args.u_size,args.seed)
+            u_maps=arrays['x_l']
+            protocol['controlled_prior']=info
+        else:
+            u_maps=arrays['x_u'];U=np.arange(len(u_maps))
+            # For lot-disjoint split, filter truly unlabeled samples from
+            # held-out evaluation lots. This is conservative leakage control.
+            valtest=np.concatenate([splits['val'],splits['test']])
+            held_out_lots=set(arrays['lot_l'][valtest].tolist())
+            U=U[~np.isin(arrays['lot_u'],list(held_out_lots))]
+            if args.u_size and len(U)>args.u_size:
+                U=np.random.default_rng(args.seed).choice(U,args.u_size,replace=False)
+            protocol['real_unlabeled_size']=len(U)
+        if len(U)<2: raise ValueError('Need at least 2 unlabeled samples')
+        kind='simclr' if args.method=='simclr-pretrain' else 'unlabeled'
+        ds_u=WaferDataset(u_maps,U,None,kind)
+        loaders['unlabeled']=loader(ds_u,args.unlabeled_batch_size,True,drop_last=True)
+        if not len(loaders['unlabeled']):
+            raise ValueError('Unlabeled pool smaller than unlabeled batch size; decrease --unlabeled-batch-size')
+    return loaders, protocol, L
+
+
+def train_one_epoch(model, optimizer, labeled_loader, unlabeled_loader, args,device,scaler,class_weights):
+    model.train(); loss_total=0.; seen=0;accepted=0.; steps=0
+    li=iter(labeled_loader);ui=iter(unlabeled_loader) if unlabeled_loader else None
+    total_steps=args.steps_per_epoch if args.steps_per_epoch>0 else len(labeled_loader)
+    for _ in range(total_steps):
+        try: x,y=next(li)
+        except StopIteration:
+            li=iter(labeled_loader);x,y=next(li)
+        x=x.to(device); y=y.to(device)
+        batch_u=None
+        if ui is not None:
+            try: batch_u=next(ui)
+            except StopIteration:
+                ui=iter(unlabeled_loader);batch_u=next(ui)
+        optimizer.zero_grad(set_to_none=True)
+        amp=torch.autocast(device_type='cuda',dtype=torch.float16) if args.amp and device.type=='cuda' else nullcontext()
+        with amp:
+            if args.method=='dualhead':
+                h1,h2=model.forward_heads(x)
+                supervised_loss=F.cross_entropy(h1,y)+F.cross_entropy(h2,y,weight=class_weights)
+            else:
+                supervised_loss=F.cross_entropy(model(x),y)
+            loss=supervised_loss
+            if batch_u is not None:
+                weak,strong=(v.to(device) for v in batch_u)
+                with torch.no_grad():
+                    if args.method=='dualhead':
+                        a,b=model.forward_heads(weak)
+                        pa,pb=a.softmax(1),b.softmax(1)
+                        confidence,targets=((pa+pb)/2).max(dim=1)
+                        agreement=pa.argmax(1)==pb.argmax(1)
+                        selected=(confidence>=args.threshold)&agreement
+                    else:
+                        confidence,targets=model(weak).softmax(1).max(dim=1)
+                        selected=confidence>=args.threshold
+                if args.method=='dualhead':
+                    s1,s2=model.forward_heads(strong)
+                    per=(F.cross_entropy(s1,targets,reduction='none')+
+                         F.cross_entropy(s2,targets,reduction='none'))/2
+                else:
+                    per=F.cross_entropy(model(strong),targets,reduction='none')
+                unsup=(per*selected.float()).mean()
+                loss=loss+args.lambda_u*unsup
+                accepted+=float(selected.float().mean().item())
+        scaler.scale(loss).backward();scaler.step(optimizer);scaler.update()
+        loss_total+=float(loss.detach());seen+=len(x);steps+=1
+    return {'loss':loss_total/max(steps,1),'pseudo_label_acceptance':accepted/max(steps,1),
+            'steps':steps,'labeled_samples_processed':seen}
+
+
+def simclr_epoch(model, optimizer,loader,args,device,scaler):
+    model.train();it=iter(loader);losses=[]
+    total_steps=args.steps_per_epoch if args.steps_per_epoch>0 else len(loader)
+    for _ in range(total_steps):
+        try: x1,x2=next(it)
+        except StopIteration:
+            it=iter(loader);x1,x2=next(it)
+        x1=x1.to(device);x2=x2.to(device)
+        optimizer.zero_grad(set_to_none=True)
+        amp=torch.autocast(device_type='cuda',dtype=torch.float16) if args.amp and device.type=='cuda' else nullcontext()
+        with amp:
+            loss=nt_xent(model(x1),model(x2),args.temperature)
+        scaler.scale(loss).backward();scaler.step(optimizer);scaler.update()
+        losses.append(float(loss.detach()))
+    return {'contrastive_loss':float(np.mean(losses)),'steps':len(losses)}
+
+
+def run(args):
+    setup_seed(args.seed)
+    out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
+    arrays=load_prepared(args.data_dir)
+    loaders,protocol,labeled_ids=make_loaders(args,arrays)
+    device=torch.device('cuda' if torch.cuda.is_available() and not args.cpu else 'cpu')
+    protocol.update({'device':str(device),'classes':list(CLASSES),
+                     'disclaimer':'The dualhead option is a prototype, not a paper-faithful reproduction.'})
+    write_protocol(out,protocol)
+    if args.method=='dualhead': model=DualHead(args.backbone)
+    elif args.method=='simclr-pretrain':model=SimCLR(args.backbone)
+    else: model=Supervised(args.backbone)
+    if args.init_backbone:
+        checkpoint=torch.load(args.init_backbone,map_location='cpu',weights_only=True)
+        model.backbone.load_state_dict(checkpoint['backbone'],strict=True)
+    model.to(device)
+    optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr,weight_decay=args.weight_decay)
+    scaler=torch.amp.GradScaler('cuda',enabled=(args.amp and device.type=='cuda'))
+    labels=arrays['y_l'][labeled_ids]
+    counts=np.bincount(labels,minlength=N_CLASSES).astype(float)
+    weights=1.0/np.sqrt(np.maximum(counts,1.0))
+    weights=np.minimum(weights/weights.mean(),10.0)
+    class_weights=torch.as_tensor(weights,device=device,dtype=torch.float32)
+    best=float('-inf'); history=[]
+    for epoch in range(args.epochs):
+        if args.method=='simclr-pretrain':
+            tr=simclr_epoch(model,optimizer,loaders['unlabeled'],args,device,scaler)
+            score=-tr['contrastive_loss']
+            val={'contrastive_loss':tr['contrastive_loss']}
+        else:
+            tr=train_one_epoch(model,optimizer,loaders['train'],loaders.get('unlabeled'),args,
+                               device,scaler,class_weights)
+            val=evaluation(model,loaders['val'],device)
+            score=val['macro_f1']
+        history.append({'epoch':epoch+1,'train':tr,'val':{
+            k:v for k,v in val.items() if k not in ('report','confusion_matrix')}})
+        print(f'epoch {epoch+1}/{args.epochs}: loss={list(tr.values())[0]:.4f}, score={score:.4f}',flush=True)
+        if score>best:
+            best=score
+            torch.save({'model':model.state_dict(),'backbone':model.backbone.state_dict(),
+                        'method':args.method,'backbone_name':args.backbone,
+                        'epoch':epoch+1,'classes':list(CLASSES)},out/'best.pt')
+    (out/'history.json').write_text(json.dumps(history,indent=2),encoding='utf8')
+    saved=torch.load(out/'best.pt',map_location='cpu',weights_only=True)
+    model.load_state_dict(saved['model']);model.to(device)
+    if args.method!='simclr-pretrain':
+        test=evaluation(model,loaders['test'],device)
+        (out/'test_metrics.json').write_text(json.dumps(test,indent=2),encoding='utf8')
+        print(f'BEST val macro-F1={best:.4f}; test macro-F1={test["macro_f1"]:.4f}; '
+              f'test accuracy={test["accuracy"]:.4f}')
+    else: print('Saved self-supervised encoder to',out/'best.pt')
