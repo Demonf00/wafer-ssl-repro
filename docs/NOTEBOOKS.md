@@ -1,0 +1,69 @@
+# Interactive research workflow (Jupyter)
+
+This repo uses notebooks **for exploration** and ordinary Python modules **for reproducible training**. It is normal for research projects to use both. Run JupyterLab **from the repository root**, so every path in the main notebook resolves consistently.
+
+## One-time setup on Windows (RTX 5070 Ti 16 GB)
+
+Use Python 3.11 and an NVIDIA driver / CUDA-enabled PyTorch wheel that supports the Blackwell GPU (see README).
+
+\`\`\`powershell
+python -m pip install --upgrade pip
+pip install -e ".[notebook,download]"
+jupyter lab
+\`\`\`
+
+Choose the Python interpreter where the project was installed.
+
+## Files and roles
+
+| File | Use it for | What it changes |
+|---|---|---|
+| [main.ipynb](../main.ipynb) | Main experiment lab | Params, dataset preview, train one model, inspect result |
+| [01_dataset_eda.ipynb](../notebooks/01_dataset_eda.ipynb) | Dataset EDA | Class imbalance, wafer images, lot overlap, controlled priors |
+| [02_compare_runs.ipynb](../notebooks/02_compare_runs.ipynb) | Final comparative analysis | Read histories/metrics, plot and aggregate seeds |
+| [scripts/train.py](../scripts/train.py) | The actual training entry point | CLI reproducibility |
+| [scripts/run_matrix.py](../scripts/run_matrix.py) | Repeatable experiment sweep | Multiple methods, priors, seeds; defaults to dry run |
+| [src/wafer_ssl/reporting.py](../src/wafer_ssl/reporting.py) | Shared plotting code | Python figures also usable outside notebooks |
+
+## First experiment
+
+1. Download the Kaggle WM-811K archive using \`python scripts/download_dataset.py\`, and prepare with \`python scripts/prepare_wm811k.py --input data/raw/LSWMD.pkl --out data/processed\`.
+2. Open \`main.ipynb\` from JupyterLab started in the repo root.
+3. In **Experiment settings**, set \`METHOD="supervised"\`, \`BACKBONE="resnet18"\`, \`LABEL_FRACTION=0.10\`, \`RUN_NAME="supervised-resnet18-seed42"\`.
+4. Run the GPU check and EDA cells. No full 2.1GB pickle reload is needed; \`.npy\` arrays are memory mapped.
+5. Set \`RUN_TRAINING=True\` in the explicit training cell. Training executes via \`scripts/train.py\` and writes \`runs/<RUN_NAME>/\`.
+6. The remaining notebook cells read \`history.json\`, \`protocol.json\`, \`test_metrics.json\`; inspect loss, val macro-F1, confusion matrix, class F1.
+7. Repeat with \`METHOD="fixmatch"\` and \`METHOD="dualhead"\`, **changing RUN_NAME**. For FixMatch prior experiments, set \`UNLABELED_SOURCE="controlled"\` and switch \`PRIOR_MODE\` between matched/uniform/reversed.
+
+## Self-supervised workflow
+
+1. Set \`METHOD="simclr-pretrain"\`, \`UNLABELED_SOURCE="real"\`, \`U_SIZE=50000\`; choose a unique pretrain RUN_NAME. It saves \`best.pt\` but produces **no classification test metrics**.
+2. Set \`METHOD="simclr-finetune"\`, \`INIT_BACKBONE="runs/<pretrain-name>/best.pt"\`, \`RUN_NAME\` to a new value; use the same labeled fraction and seed when making a controlled comparison.
+3. SimCLR learns representations without pseudo-label targets; do not describe it as a FixMatch or Dual-Head reproduction.
+
+## Automated experiment grids
+
+Preview before using expensive GPU time:
+
+\`\`\`powershell
+python scripts/run_matrix.py --only supervised_10pct,fixmatch_matched,fixmatch_uniform --seeds 42 123 456 --amp
+\`\`\`
+
+Actually start after reviewing arguments:
+
+\`\`\`powershell
+python scripts/run_matrix.py --only supervised_10pct,fixmatch_matched --seeds 42 123 456 --amp --execute
+\`\`\`
+
+A single run can be **more demanding** than it seems, especially when it includes separate labeled and unlabeled batches. For GPU out-of-memory reduce both \`--batch-size\` and \`--unlabeled-batch-size\`. Use \`--epochs 1 --steps-per-epoch 1\` on synthetic data first.
+
+## Reproducibility checklist
+
+- Decide once on split type, preprocessing and seed; save \`metadata.json\` locally.
+- Use the **same labeled training budget** for supervised and SSL comparisons; don't inadvertently compare full-label supervised to 10%-label SSL.
+- Record model backbone and training compute. The Dual-Head prototype can use ResNet-10, so comparisons with ResNet-18 must explain the architecture confound.
+- Do not use test results for hyperparameter tuning or cherry-pick seeds. Use validation macro-F1 for model selection, and test metrics for final reporting.
+- For controlled priors, labels from *training-only hidden-label samples* define the sampling pool but are never passed to the SSL trainer. Monitor \`unique_samples\` and per-class replacement in \`protocol.json\`: duplications are a confound for uniform/reversed U.
+- The unknown label distribution of naturally unlabeled WM-811K cannot be manipulated by true class without extra labels.
+- \`dualhead\` is **not a faithful replication** of the original DHCNN paper yet; document architecture and loss discrepancies before making reproduction claims.
+- Do not commit \`runs/\`, \`reports/\`, raw dataset, pickle files or model checkpoints to GitHub. The repository code can be shared, but the original data must be sourced through Kaggle.
