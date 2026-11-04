@@ -8,6 +8,30 @@
 
 How much can unlabeled wafer data improve classification of rare defects under severe class imbalance, and how sensitive are semi-supervised methods to mismatches in labeled/unlabeled class distributions?
 
+## Start here: Jupyter research workflow
+
+**Open [main.ipynb](main.ipynb) to configure and run experiments interactively.** Notebook cells show dataset samples, class imbalance, GPU information, training curves, per-class F1, confusion matrices and a summary of completed runs. Edit **Section 1: Experiment settings** to choose a method and hyperparameters. The notebook launches the **same training CLI** as the scripts; models are **not duplicated** inside notebooks.
+
+Install CUDA-compatible PyTorch first (Windows / RTX 5070 Ti instructions below). Then:
+
+\`\`\`powershell
+pip install -e ".[notebook,download]"
+jupyter lab
+\`\`\`
+
+Open Jupyter from the **repository root**, open \`main.ipynb\`, set \`USE_DEMO_DATA\` only for synthetic smoke tests, and set \`RUN_TRAINING=True\` to explicitly start model training. Dataset files must already be prepared with the commands below. All checkpoints, metrics and figures remain local and gitignored.
+
+Additional notebooks: [dataset analysis](notebooks/01_dataset_eda.ipynb) and [cross-experiment comparison](notebooks/02_compare_runs.ipynb). See [notebook guide](docs/NOTEBOOKS.md).
+
+For a **repeatable grid of experiments and seeds** (dry-run by default):
+
+\`\`\`powershell
+python scripts/run_matrix.py --only supervised_10pct,fixmatch_matched --seeds 42 123 456 --amp
+# Add --execute only when the commands and available GPU time look right.
+\`\`\`
+
+> Data splits, labeled fractions, priors, seed values and backbone differences matter. Do not tune on test metrics, and do not call the two-head prototype an exact DHCNN reproduction.
+
 ## What's included
 
 | Method | Command | Status |
@@ -20,6 +44,8 @@ How much can unlabeled wafer data improve classification of rare defects under s
 | Labeled/unlabeled prior mismatch | `--prior-mode matched/uniform/reversed` | Controlled synthetic splits of real labeled data |
 | Naturally unlabeled WM-811K | `--unlabeled-source real` | Supports sample/all of real unlabeled maps |
 | WM-811K loading, metrics, saved protocol | `scripts/prepare_wm811k.py`, output JSON | Included |
+| Interactive Jupyter experiments & plots | `main.ipynb`, `notebooks/` | Included |
+| Experiment matrix / multiple seeds | `scripts/run_matrix.py` | Dry-run by default |
 
 ## Setup (Windows, RTX 5070 Ti 16 GB)
 
