@@ -1,0 +1,24 @@
+# Never commit WM-811K raw/prepared data or trained weights
+/data/raw/*
+/data/processed/*
+/data/demo/*
+!/data/raw/.gitkeep
+!/data/processed/.gitkeep
+runs/
+checkpoints/
+*.pt
+*.pth
+*.ckpt
+*.pkl
+*.npz
+*.npy
+*.zip
+*.tar.gz
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+.env
+.kaggle/
