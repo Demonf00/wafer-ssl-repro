@@ -60,11 +60,23 @@ def main():
     p.add_argument('--split',choices=['stratified','lot'],default='stratified')
     p.add_argument('--seed',type=int,default=42)
     a=p.parse_args()
+    source = Path(a.input)
+    if not source.is_file():
+        raise SystemExit(
+            f'Missing WM-811K source file: {source.resolve()}\n'
+            'Run `python scripts/download_dataset.py` first (after installing '
+            'Kaggle support and configuring your credentials), or put LSWMD.pkl '
+            'manually in data/raw/. Do not continue until the file exists.'
+        )
     out=Path(a.out);out.mkdir(parents=True,exist_ok=True)
     print('Loading large pickle. This may require >8 GB host RAM...')
-    try: df=pd.read_pickle(a.input)
+    try: df=pd.read_pickle(source)
     except Exception as ex:
-        raise RuntimeError('Could not read legacy pandas pickle; see docs/DATASET.md for pandas compatibility.') from ex
+        raise RuntimeError(
+            f'Could not read the existing pickle file {source.resolve()}; '
+            'see docs/DATASET.md for pandas compatibility. '
+            f'Original error: {ex}'
+        ) from ex
     required={'waferMap','failureType','lotName'}
     if not required.issubset(df.columns):
         raise ValueError(f'Expected columns: {required}; got {list(df.columns)}')
