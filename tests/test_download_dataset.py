@@ -69,3 +69,18 @@ def test_nested_dataset_file_is_relocated(tmp_path):
             (folder / "LSWMD.pkl").write_bytes(b"nested-test")
 
     assert download(tmp_path, api_factory=NestedAPI) == tmp_path / "LSWMD.pkl"
+
+
+def test_preprocessor_reports_missing_dataset_before_pickle(tmp_path):
+    """A missing download should not be diagnosed as a pandas-version error."""
+    import subprocess
+    import sys
+
+    missing = tmp_path / "does-not-exist.pkl"
+    result = subprocess.run([
+        sys.executable, str(ROOT / "scripts" / "prepare_wm811k.py"),
+        "--input", str(missing), "--out", str(tmp_path / "processed"),
+    ], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "Missing WM-811K source file:" in (result.stdout + result.stderr)
+    assert "legacy pandas pickle" not in (result.stdout + result.stderr)
