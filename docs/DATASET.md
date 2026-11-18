@@ -23,3 +23,26 @@ The controlled-U pool is taken from **unused labeled TRAIN examples**. The hidde
 ## Disk/RAM estimate
 
 Raw pickle ~2.1 GB, processed full 64×64 maps ~3.3 GB plus arrays/metadata and temporary memory. Prepare with several GB of SSD space and ideally >16 GB system RAM. Run a `--max-unlabeled 50000` trial if constrained.
+
+
+## Windows/uv: Kaggle downloader and the `Failed to canonicalize script path` issue
+
+If `pip install ...` or a `kaggle` command prints `Failed to canonicalize script path`, a Windows executable wrapper is failing before it can run its Python module. This is **not** a pickle problem.
+
+From the repository root, keep your existing active `.venv` and install packages via uv:
+
+```powershell
+uv pip install --python .\.venv\Scripts\python.exe -e ".[notebook,download,dev]"
+.\.venv\Scripts\python.exe scripts/download_dataset.py
+Test-Path data\raw\LSWMD.pkl
+```
+
+The downloader uses `KaggleApi.dataset_download_files(..., unzip=True)` **inside Python**, without invoking `kaggle.exe`. A successful download leaves `data/raw/LSWMD.pkl`; only then run:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/prepare_wm811k.py --input data/raw/LSWMD.pkl
+```
+
+If Kaggle authentication fails, configure your Kaggle API credentials in the user account rather than this Git repo. Alternatively, download the archive in a browser from the [WM-811K Kaggle dataset page](https://www.kaggle.com/datasets/qingyi/wm811k-wafer-map), extract `LSWMD.pkl` into `data/raw/`, and run preprocessing directly.
+
+If you do have `LSWMD.pkl` but Pandas says the pickle could not be read, that is a *different* error (format/version incompatibility or a corrupt/untrusted source file); see the compatibility note above.
