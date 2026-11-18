@@ -15,8 +15,8 @@ How much can unlabeled wafer data improve classification of rare defects under s
 Install CUDA-compatible PyTorch first (Windows / RTX 5070 Ti instructions below). Then:
 
 ```powershell
-pip install -e ".[notebook,download]"
-jupyter lab
+uv pip install -e ".[notebook,download,dev]"
+python -m jupyter lab
 ```
 
 Open Jupyter from the **repository root**, open `main.ipynb`, set `USE_DEMO_DATA` only for synthetic smoke tests, and set `RUN_TRAINING=True` to explicitly start model training. Dataset files must already be prepared with the commands below. All checkpoints, metrics and figures remain local and gitignored.
@@ -47,6 +47,21 @@ python scripts/run_matrix.py --only supervised_10pct,fixmatch_matched --seeds 42
 | Interactive Jupyter experiments & plots | `main.ipynb`, `notebooks/` | Included |
 | Experiment matrix / multiple seeds | `scripts/run_matrix.py` | Dry-run by default |
 
+## Fix: Windows `Failed to canonicalize script path` (uv/PowerShell)
+
+If PowerShell prints `Failed to canonicalize script path` for `pip` or `kaggle`, the issue is an executable wrapper, not the WM-811K pickle. Do **not** invoke `pip.exe` or `kaggle.exe`. From the repo root, with `.venv` already created:
+
+```powershell
+uv pip install --python .\.venv\Scripts\python.exe -e ".[notebook,download,dev]"
+.\.venv\Scripts\python.exe -c "import kaggle, wafer_ssl; print('Python imports OK')"
+.\.venv\Scripts\python.exe scripts/download_dataset.py
+Test-Path data\raw\LSWMD.pkl  # Must print True before preparing
+.\.venv\Scripts\python.exe scripts/prepare_wm811k.py
+.\.venv\Scripts\python.exe -m jupyter lab
+```
+
+If the Kaggle API reports an **authentication** problem instead, configure your API credentials using the [Kaggle settings/API instructions](https://www.kaggle.com/settings) or manually download the dataset. If the file is absent, don't proceed to preprocessing. See [docs/DATASET.md](docs/DATASET.md).
+
 ## Setup (Windows, RTX 5070 Ti 16 GB)
 
 Requires Python 3.11, sufficient RAM/disk for a 2.1 GB pickle and multi-GB processed arrays, and a modern NVIDIA driver.
@@ -70,7 +85,7 @@ The editable install includes the project, Jupyter, Kaggle download support, and
 ```powershell
 python scripts\make_demo_data.py
 python scripts\train.py --data-dir data\demo --method supervised --epochs 1 --steps-per-epoch 1 --batch-size 4 --cpu --output runs\demo-supervised
-pytest -q
+python -m pytest -q
 ```
 
 `data/demo` is **synthetic toy data** for testing the pipeline only. Never use its metrics in the final project.
@@ -79,7 +94,7 @@ pytest -q
 
 Dataset: **https://www.kaggle.com/datasets/qingyi/wm811k-wafer-map** (Kaggle lists CC0, originally Wu, Jang & Chen, 2015).
 
-Configure Kaggle credentials for the `kaggle` CLI or manually download `LSWMD.pkl` into `data/raw/`.
+Configure Kaggle API credentials (for example, via a user-scoped token or `%USERPROFILE%\\.kaggle\\kaggle.json`) or manually download `LSWMD.pkl` into `data/raw/`. **Do not put credentials in the repo.** The download script now invokes the Kaggle **Python API** directly; it does not shell out to the `kaggle.exe` launcher.
 
 ```powershell
 python scripts/download_dataset.py
