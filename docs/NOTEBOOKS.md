@@ -7,12 +7,15 @@ This repo uses notebooks **for exploration** and ordinary Python modules **for r
 Use Python 3.11 and an NVIDIA driver / CUDA-enabled PyTorch wheel that supports the Blackwell GPU (see README).
 
 ```powershell
-python -m pip install --upgrade pip
-pip install -e ".[notebook,download]"
+uv python install 3.11
+uv venv --python 3.11
+.\.venv\Scripts\Activate.ps1
+uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+uv pip install -e ".[notebook,download,dev]"
 jupyter lab
 ```
 
-Choose the Python interpreter where the project was installed.
+Choose the `.venv` Python interpreter in VS Code. For CPU-only or other CUDA setups, install the corresponding PyTorch build from https://pytorch.org/get-started/locally/ before installing the project extras.
 
 ## Files and roles
 

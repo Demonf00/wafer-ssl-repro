@@ -51,23 +51,25 @@ python scripts/run_matrix.py --only supervised_10pct,fixmatch_matched --seeds 42
 
 Requires Python 3.11, sufficient RAM/disk for a 2.1 GB pickle and multi-GB processed arrays, and a modern NVIDIA driver.
 
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first (for example, on Windows use `winget install --id=astral-sh.uv -e`), then run these commands from the repository root in PowerShell:
+
 ```powershell
-py -3.11 -m venv .venv
+uv python install 3.11
+uv venv --python 3.11
 .\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-# Use a current CUDA-enabled build; Blackwell GPUs need appropriate sm_120 support.
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
-pip install -r requirements.txt
+# CUDA 12.8 build; use a PyTorch-supported alternative for CPU or other CUDA setups.
+uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+uv pip install -e ".[notebook,download,dev]"
 python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
 ```
 
-If CUDA is unavailable, consult https://pytorch.org/get-started/locally/ for the currently recommended installation command. Do **not** pin an older CUDA 11/PyTorch 1.x environment for RTX 5070 Ti.
+The editable install includes the project, Jupyter, Kaggle download support, and test dependencies. If CUDA is unavailable, choose the appropriate PyTorch build at https://pytorch.org/get-started/locally/ before installing the project extras. Do **not** pin an older CUDA 11/PyTorch 1.x environment for RTX 5070 Ti.
 
 ### 1. Smoke test WITHOUT real data
 
 ```powershell
-python scripts/make_demo_data.py
-python scripts/train.py --data-dir data/demo --method supervised --epochs 1 --steps-per-epoch 1 --batch-size 4 --cpu --output runs/demo-supervised
+python scripts\make_demo_data.py
+python scripts\train.py --data-dir data\demo --method supervised --epochs 1 --steps-per-epoch 1 --batch-size 4 --cpu --output runs\demo-supervised
 pytest -q
 ```
 
