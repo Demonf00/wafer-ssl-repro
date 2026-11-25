@@ -8,6 +8,7 @@
 | P3 | simclr-pretrain + finetune | 10% | real subset | unknown | Self-supervised contrastive |
 | P4 | fixmatch | 10% | controlled | uniform / reversed | Prior mismatch |
 | P5 | selected method | 10% | real full | unknown | Case study; after P0–P4 |
+| P6 | **DINOv2-Small ViT** | 10% | **none** (external pretraining) | — | Frozen-pretrained Transformer + 9-class linear probe |
 
 After initial signals are established, rerun selected comparisons with 3+ random seeds and equalized training compute; expand toward the paper-faithful DHCNN or an imbalance-aware SSL comparison only as resources allow. Results remain tied to chosen splits, image resolution, augmentation, and target U size; never compare numbers directly to published papers with different protocols.
 
@@ -27,3 +28,7 @@ Each group member should review the methodology and share responsibility for val
 Under a fixed labeled training budget, standard semi-supervised pseudo-labeling may improve minority-class macro-F1 when labeled and unlabeled class priors match, but its gains may diminish when priors shift. A correctly reproduced imbalance-aware method may be more robust. These are hypotheses, **not observed results**.
 
 **Important control:** the reversed-prior scenario can require extreme duplication of rare wafers. Report `duplicate_fraction` and avoid treating duplicated draws as independent examples; consider a smaller feasible U size or restricted-class stress test.
+
+## Transformer comparison (TA feedback)
+
+The fifth model uses the **public DINOv2-Small ViT-S/14 pretrained checkpoint** with a new linear classifier (see [TRANSFORMER.md](TRANSFORMER.md)). Unlike FixMatch/SimCLR/Dual-Head, it does not use WM-811K's naturally unlabeled data. Keep labeled budgets and evaluation splits fixed, but report **external pretraining** as a major confound when interpreting CNN vs ViT performance. Full DINOv2 fine-tuning is a secondary ablation, not a sixth model family.
