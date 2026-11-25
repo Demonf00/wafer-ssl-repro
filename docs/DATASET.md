@@ -16,7 +16,7 @@ Source: https://www.kaggle.com/datasets/qingyi/wm811k-wafer-map
 
 ## Split and leakage
 
-The default stratified split uses **all labels only for stratification** before training; 70% train / 15% validation / 15% test. Do not use validation/test data as unlabeled training examples. To evaluate production-lot transfer, use `--split lot`, inspect class representation and hold entire lots out. Unlabeled samples sharing evaluation lots are conservatively excluded in real-U training.
+The default stratified split uses **all labels only for stratification** before training; 70% train / 15% validation / 15% test. Do not use validation/test data as unlabeled training examples. To evaluate production-lot transfer, use `--split lot`, inspect class representation and hold entire lots out. For `--split lot`, naturally unlabeled wafers sharing held-out validation/test lots are excluded. For the default wafer-level `--split stratified`, this filtering is not performed (the benchmark is not lot-disjoint); note possible lot correlation and consider separate lot-disjoint stress testing.
 
 The controlled-U pool is taken from **unused labeled TRAIN examples**. The hidden labels are used only to sample the desired class mix and to record diagnostic priors. Models never receive hidden ground truth. The naturally unlabeled WM-811K set is separate, with unknown underlying class composition and possible out-of-taxonomy cases.
 
@@ -46,3 +46,7 @@ The downloader uses `KaggleApi.dataset_download_files(..., unzip=True)` **inside
 If Kaggle authentication fails, configure your Kaggle API credentials in the user account rather than this Git repo. Alternatively, download the archive in a browser from the [WM-811K Kaggle dataset page](https://www.kaggle.com/datasets/qingyi/wm811k-wafer-map), extract `LSWMD.pkl` into `data/raw/`, and run preprocessing directly.
 
 If you do have `LSWMD.pkl` but Pandas says the pickle could not be read, that is a *different* error (format/version incompatibility or a corrupt/untrusted source file); see the compatibility note above.
+
+## Fixed data sampling seed and repeated samples
+
+Use `--seed` to control model initialization and stochastic training; use `--data-seed` to control selection of labeled and unlabeled training examples. The default `--data-seed 42` deliberately holds the data budget fixed across different training seeds. Controlled uniform or reversed class priors can require sampling rare maps multiple times: `protocol.json` includes `duplicate_count`, `duplicate_fraction`, and per-class replacement information. **A high duplicate fraction invalidates a claim of a pure class-prior effect**; reduce unlabeled pool size, switch to a no-replacement feasible subset, or analyze this confound explicitly.
