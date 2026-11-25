@@ -120,3 +120,51 @@ def test_dinov2_uses_no_unlabeled_data(tmp_path):
     assert "unlabeled" not in loaders
     assert protocol["unlabeled_source"] == "none"
     assert len(ids) >= 9
+
+
+
+def test_dinov2_engine_saves_standard_metrics_without_network(fake_timm, tmp_path):
+    """Full one-step CPU smoke through the same training engine as ResNet."""
+    import json
+    import numpy as np
+    from types import SimpleNamespace
+    from wafer_ssl.engine import run
+
+    data_dir = tmp_path / "processed"
+    data_dir.mkdir()
+    labels = np.tile(np.arange(9), 12)
+    maps = np.ones((len(labels), 64, 64), dtype=np.uint8)
+    np.save(data_dir / "labeled_maps.npy", maps)
+    np.save(data_dir / "labeled_labels.npy", labels)
+    np.save(data_dir / "labeled_lots.npy", np.asarray(["l"] * len(labels)))
+    np.save(data_dir / "unlabeled_maps.npy", np.zeros((0, 64, 64), dtype=np.uint8))
+    np.save(data_dir / "unlabeled_lots.npy", np.asarray([], dtype="U8"))
+    np.savez(data_dir / "splits.npz",
+             train=np.arange(0, 72),
+             val=np.arange(72, 90),
+             test=np.arange(90, 108))
+    (data_dir / "metadata.json").write_text(
+        json.dumps({"split": "stratified", "image_size": 64}),
+        encoding="utf8"
+    )
+    out = tmp_path / "trained"
+    args = SimpleNamespace(method="dinov2", backbone="dinov2_vits14",
+                           data_dir=str(data_dir), output=str(out),
+                           label_fraction=0.1, data_seed=42, seed=123,
+                           batch_size=4, unlabeled_batch_size=4,
+                           workers=0, u_size=0, prior_mode="matched",
+                           unlabeled_source="controlled",
+                           epochs=1, steps_per_epoch=1,
+                           lr=3e-4, weight_decay=1e-4,
+                           lambda_u=1.0, threshold=0.95, temperature=0.2,
+                           init_backbone="", amp=False, cpu=True,
+                           vit_finetune=False)
+    run(args)
+    protocol = json.loads((out / "protocol.json").read_text(encoding="utf8"))
+    metrics = json.loads((out / "test_metrics.json").read_text(encoding="utf8"))
+    assert protocol["backbone"] == "dinov2_vits14"
+    assert protocol["external_pretraining"] is True
+    assert protocol["unlabeled_source"] == "none"
+    assert protocol["transformer_mode"] == "linear-probe"
+    assert "macro_f1" in metrics
+    assert (out / "best.pt").is_file()
