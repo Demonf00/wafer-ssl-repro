@@ -1,4 +1,4 @@
-# Shift Happens · Wafer SSL Reproducibility
+# Wafer Catcher · Wafer SSL Reproducibility
 
 **CS7643 Group Project | WM-811K | Project 4 (Reproducibility) + semi-/self-supervised learning**
 
@@ -7,6 +7,18 @@
 ## Research question
 
 How much can unlabeled wafer data improve classification of rare defects under severe class imbalance, and how sensitive are semi-supervised methods to mismatches in labeled/unlabeled class distributions?
+
+
+## Testable hypothesis
+
+**H1 (benefit under matched priors):** At the same labeled budget, semi-supervised methods will improve minority-class macro-F1 over a supervised ResNet baseline when labeled and unlabeled class priors are matched.
+
+**H2 (sensitivity to prior shift):** The gain from FixMatch-style pseudo-labeling will decrease as the unlabeled class prior moves away from the labeled prior.
+
+**H3 (imbalance-aware robustness):** An imbalance-aware method may retain a larger share of its matched-prior macro-F1 than standard FixMatch. **The current two-head prototype is not a published DHCNN reproduction**, so this hypothesis cannot be claimed as verified for the paper until the method is faithfully reproduced.
+
+Test these using a fixed labeled budget and data seed, the same held-out split, several model seeds, controlled class-prior scenarios and per-class F1 / rare-class recall. Negative or mixed results are valid findings. Monitor sample duplication: a high duplicate fraction confounds any claimed prior-shift effect.
+
 
 ## Start here: Jupyter research workflow
 
