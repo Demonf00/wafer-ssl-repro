@@ -112,6 +112,7 @@ Configure Kaggle API credentials (for example, via a user-scoped token or `%USER
 python scripts/download_dataset.py
 # Full preparation needs several GB free and significant host RAM.
 python scripts/prepare_wm811k.py --input data/raw/LSWMD.pkl --out data/processed --image-size 64 --split stratified
+python scripts/check_dataset.py --data-dir data/processed
 ```
 
 The dataset **is not checked into Git**: `LSWMD.pkl` is approximately 2.1 GB, and GitHub has single-file limits. Each teammate should download it from the source using the script. `.gitignore` also excludes processed data, model weights, and private Kaggle tokens. This is intentional; raw data plus reproducible retrieval steps are the dataset delivery mechanism.
