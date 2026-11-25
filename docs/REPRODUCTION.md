@@ -24,3 +24,7 @@ Before claiming published-results reproduction, researchers must verify the pape
 - [ ] >=3 seeds for main claims and fair training budgets
 - [ ] Document hyperparameter selection exclusively on validation
 - [ ] Cite paper and upstream software dependencies
+
+## DINOv2-Small pretrained Transformer comparison
+
+`--method dinov2` loads the public `timm/vit_small_patch14_dinov2.lvd142m` weights. A frozen encoder + new 9-class head is the default; use `--vit-finetune` for an optional end-to-end adaptation. Inputs are recolored from 0/1/2 die-code maps and nearest-neighbor resized to 224x224. **This is an externally pretrained transfer-learning comparison**, not a reproduction of a published WM-811K-specific Transformer result, and not a method trained on WM-811K U. Record the checkpoint, external pretraining, input transformations, labeled budget, model seed and data seed. See [TRANSFORMER.md](TRANSFORMER.md).
