@@ -1,4 +1,6 @@
-# Install CUDA-compatible torch and torchvision first for RTX 5070 Ti.
--e .
-pytest>=8
-kaggle>=1.6
+# Convenience install for the complete five-model Jupyter research workflow.
+# GPU users (e.g. RTX 5070 Ti): install a compatible CUDA torch/torchvision
+# wheel first, following README.md. CPU users can install CPU torch first.
+# Optional extras include timm for pretrained DINOv2-Small, JupyterLab,
+# Kaggle download support, and local tests. The code can run with --cpu.
+-e .[notebook,download,dev]
