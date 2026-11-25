@@ -78,3 +78,7 @@ A single run can be **more demanding** than it seems, especially when it include
 - Multi-seed experiments vary the **training seed** while keeping `--data-seed 42` fixed. Earlier runs created before this change may have different labeled subsets despite the same labeled fraction.
 - Inspect `controlled_prior.duplicate_fraction` in `protocol.json`. When changing U priors, uniform/reversed sampling may reuse extremely rare wafer maps; these comparisons need a duplication-control ablation.
 - With default **stratified** data preparation, naturally unlabeled examples are not excluded by lot. With `--split lot`, all U from held-out evaluation lots are filtered. The protocol reports the number excluded.
+
+## Fifth model: DINOv2-Small pretrained Transformer
+
+In `main.ipynb`, set `METHOD="dinov2"`, `VIT_FINETUNE=False`, `BATCH_SIZE=16`, `LABEL_FRACTION=0.10`, `SEED=42`, and `DATA_SEED=42`. Select a unique `RUN_NAME` such as `dinov2-linear-seed42`. The `BACKBONE` setting is ignored for DINOv2, and the experiment protocol records `dinov2_vits14` as the actual backbone. The public weights download on first initialization. This setup trains only a new 9-class linear head; it uses **external self-supervised pretraining**, not WM-811K's unlabeled pool. Optional `VIT_FINETUNE=True` unfreezes the ViT (start batch 4 and LR ~1e-5). See [TRANSFORMER.md](TRANSFORMER.md) for comparison limitations.
