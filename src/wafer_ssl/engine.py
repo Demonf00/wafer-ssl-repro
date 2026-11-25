@@ -54,7 +54,8 @@ def nt_xent(z1,z2,temp=.2):
 
 def make_loaders(args, arrays):
     y=arrays['y_l'];splits=arrays['splits']
-    L,unused=labeled_budget(splits['train'],y,args.label_fraction,args.seed)
+    data_seed=getattr(args,'data_seed',42)
+    L,unused=labeled_budget(splits['train'],y,args.label_fraction,data_seed)
     ds_l=WaferDataset(arrays['x_l'],L,y,'labeled')
     ds_val=WaferDataset(arrays['x_l'],splits['val'],y,'eval')
     ds_test=WaferDataset(arrays['x_l'],splits['test'],y,'eval')
@@ -64,13 +65,13 @@ def make_loaders(args, arrays):
     loaders={'train':loader(ds_l,args.batch_size,True),
              'val':loader(ds_val,args.batch_size),
              'test':loader(ds_test,args.batch_size)}
-    protocol={'seed':args.seed,'label_fraction':args.label_fraction,'labeled_train_size':len(L),
+    protocol={'seed':args.seed,'data_seed':data_seed,'label_fraction':args.label_fraction,'labeled_train_size':len(L),
               'train_split_size':len(splits['train']),'validation_size':len(splits['val']),
               'test_size':len(splits['test']),'method':args.method,'backbone':args.backbone,
               'unlabeled_source':args.unlabeled_source}
     if args.method!='supervised' and args.method!='simclr-finetune':
         if args.unlabeled_source=='controlled':
-            U,info=make_controlled_unlabeled(unused,y,L,args.prior_mode,args.u_size,args.seed)
+            U,info=make_controlled_unlabeled(unused,y,L,args.prior_mode,args.u_size,data_seed)
             u_maps=arrays['x_l']
             protocol['controlled_prior']=info
         else:
@@ -81,7 +82,7 @@ def make_loaders(args, arrays):
             held_out_lots=set(arrays['lot_l'][valtest].tolist())
             U=U[~np.isin(arrays['lot_u'],list(held_out_lots))]
             if args.u_size and len(U)>args.u_size:
-                U=np.random.default_rng(args.seed).choice(U,args.u_size,replace=False)
+                U=np.random.default_rng(data_seed).choice(U,args.u_size,replace=False)
             protocol['real_unlabeled_size']=len(U)
         if len(U)<2: raise ValueError('Need at least 2 unlabeled samples')
         kind='simclr' if args.method=='simclr-pretrain' else 'unlabeled'
@@ -161,7 +162,13 @@ def simclr_epoch(model, optimizer,loader,args,device,scaler):
 
 def run(args):
     setup_seed(args.seed)
-    out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
+    out=Path(args.output)
+    if out.exists() and any(out.iterdir()):
+        raise FileExistsError(
+            f'Experiment output {out} already contains files; choose a new --output. '
+            'Runs are intentionally never overwritten or implicitly resumed.'
+        )
+    out.mkdir(parents=True,exist_ok=True)
     arrays=load_prepared(args.data_dir)
     loaders,protocol,labeled_ids=make_loaders(args,arrays)
     device=torch.device('cuda' if torch.cuda.is_available() and not args.cpu else 'cpu')
