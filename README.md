@@ -22,7 +22,7 @@ Test these using a fixed labeled budget and data seed, the same held-out split, 
 
 ## Start here: Jupyter research workflow
 
-**Open [main.ipynb](main.ipynb) to configure and run experiments interactively.** Notebook cells show dataset samples, class imbalance, GPU information, training curves, per-class F1, confusion matrices and a summary of completed runs. Edit **Section 1: Experiment settings** to choose a method and hyperparameters. The notebook launches the **same training CLI** as the scripts; models are **not duplicated** inside notebooks.
+**Open [main.ipynb](main.ipynb) to configure and run experiments interactively (including the fifth DINOv2 Transformer baseline).** Notebook cells show dataset samples, class imbalance, GPU information, training curves, per-class F1, confusion matrices and a summary of completed runs. Edit **Section 1: Experiment settings** to choose a method and hyperparameters. The notebook launches the **same training CLI** as the scripts; models are **not duplicated** inside notebooks.
 
 Install CUDA-compatible PyTorch first (Windows / RTX 5070 Ti instructions below). Then:
 
@@ -53,6 +53,7 @@ python scripts/run_matrix.py --only supervised_10pct,fixmatch_matched --seeds 42
 | Shared ResNet-10/18 dual-head classifier | `--method dualhead --backbone resnet10` | **Research prototype; not paper-faithful DHCNN** |
 | SimCLR-style self-supervised encoder | `--method simclr-pretrain` | Runnable baseline |
 | SimCLR supervised fine-tuning | `--method simclr-finetune --init-backbone ...` | Runnable baseline |
+| **Pretrained DINOv2-Small (ViT-S/14)** | `--method dinov2` | **Fifth model**: frozen encoder + 9-class linear head; optional fine-tuning |
 | Labeled/unlabeled prior mismatch | `--prior-mode matched/uniform/reversed` | Controlled synthetic splits of real labeled data |
 | Naturally unlabeled WM-811K | `--unlabeled-source real` | Supports sample/all of real unlabeled maps |
 | WM-811K loading, metrics, saved protocol | `scripts/prepare_wm811k.py`, output JSON | Included |
@@ -147,6 +148,30 @@ python scripts/train.py --method simclr-finetune --init-backbone runs/simclr-pre
 ```
 
 For the **full** naturally unlabeled pool, use `--unlabeled-source real --u-size 0` after preparing the full dataset. This runs more work but does not require all images to fit in GPU VRAM at once.
+
+### 3A. Fifth model: pretrained Transformer (DINOv2-Small)
+
+Existing public checkpoint: **[timm/vit_small_patch14_dinov2.lvd142m](https://huggingface.co/timm/vit_small_patch14_dinov2.lvd142m)**. This is a **self-supervised pretrained ViT-S/14**, not a transformer trained on the WM-811K unlabeled pool. It is a *transfer-learning comparison* suggested by the course TA; report external pretraining separately from the four existing methods.
+
+The notebook installation extras now include `timm`. If using only the CLI, install the optional dependency with `uv pip install -e ".[transformer]"`.
+
+Start with a **frozen backbone / linear probe** on the *same 10% labeled subset* as ResNet-18:
+
+```powershell
+python scripts/train.py --method dinov2 --label-fraction 0.1 --data-seed 42 --seed 42 --batch-size 16 --epochs 30 --output runs/dinov2-linear-seed42 --amp
+```
+
+The first run downloads the public pretrained weights into the local timm/Hugging Face cache. It converts the 64×64 discrete wafer maps to a fixed RGB palette, upsamples to 224×224 **with nearest-neighbor**, and normalizes inputs. No unlabeled loader is created for this method. The `--backbone` setting used by CNN methods is ignored for `dinov2` (the recorded backbone is `dinov2_vits14`).
+
+**Optional full fine-tune** (not necessary for the fifth-model comparison; more expensive):
+
+```powershell
+python scripts/train.py --method dinov2 --vit-finetune --label-fraction 0.1 --data-seed 42 --seed 42 --batch-size 4 --lr 0.00001 --output runs/dinov2-finetune-seed42 --amp
+```
+
+For an RTX 5070 Ti 16GB, use batch 8–16 for the frozen linear probe and start with 4 for full fine-tuning. The default 30–epoch / 200 steps-per-epoch schedule is only a starting point, not a validated benchmark. Compare macro-F1 and rare-class recall, but **do not infer that ViT is superior to CNN purely by comparing a large externally pretrained model with randomly initialized ResNet**. A fair separate architecture comparison would control pretraining.
+
+See [the Transformer protocol](docs/TRANSFORMER.md).
 
 ### 4. Test the proposed extension: unlabeled class-prior shift
 
