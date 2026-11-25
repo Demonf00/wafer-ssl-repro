@@ -40,6 +40,8 @@ def build_command(row, seed, args):
     ]
     if args.amp:
         cmd.append("--amp")
+    if method == "dinov2" and args.vit_finetune:
+        cmd.append("--vit-finetune")
     if args.cpu:
         cmd.append("--cpu")
     if method == "simclr-finetune":
@@ -73,6 +75,8 @@ def main(argv=None):
     p.add_argument("--workers", type=int, default=0)
     p.add_argument("--pretrained-backbone", default="")
     p.add_argument("--amp", action="store_true")
+    p.add_argument("--vit-finetune", action="store_true",
+                   help="DINOv2 only: unfreeze ViT; use a small batch and low LR")
     p.add_argument("--cpu", action="store_true")
     p.add_argument("--execute", action="store_true",
                    help="Opt in to GPU training; otherwise only print commands")
