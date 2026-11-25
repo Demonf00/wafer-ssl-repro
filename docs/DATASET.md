@@ -12,7 +12,17 @@ Source: https://www.kaggle.com/datasets/qingyi/wm811k-wafer-map
 
 `scripts/prepare_wm811k.py` reads the legacy pandas pickle, nearest-neighbor resizes each map to 64×64, and writes numeric arrays in memory-mapped `.npy` format to avoid loading every processed image into RAM during training. Normalized labels/lot identifiers and split indices are written separately. `.gitignore` intentionally excludes them.
 
-**Important:** pandas `read_pickle()` on a legacy version may require compatibility work. If your local pandas version fails to load the file, isolate an older compatible pandas environment for conversion and save modern `.npy` outputs. Never blindly unpickle untrusted sources (pickle can execute code).
+**Important:** WM-811K uses legacy pandas pickle paths (including `pandas.indexes`). Pandas 3.x removed their compatibility mappings, while pandas 2.2.3 and 2.3.3 retain them. The project now requires `pandas>=2.2.3,<3`. If an existing environment reports `ModuleNotFoundError: No module named 'pandas.indexes'`, run the following from the repository root in PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe -c "import pandas; print(pandas.__version__)"
+uv pip install --python .\.venv\Scripts\python.exe "pandas==2.2.3"
+.\.venv\Scripts\python.exe scripts/prepare_wm811k.py --input data/raw/LSWMD.pkl --out data/processed --image-size 64 --split stratified
+# Only run the audit after preparation succeeds.
+.\.venv\Scripts\python.exe scripts/check_dataset.py --data-dir data/processed
+```
+
+If `check_dataset.py` is missing locally, run `git pull --ff-only` and confirm you are on `main` at the repository root. No raw dataset redownload or PyTorch/CUDA downgrade is needed for this particular compatibility issue. The version fix restores the old index mappings but has not been tested here with the full raw WM-811K file. If the error persists, capture the new traceback and verify the source file; a separate legacy conversion environment may be needed. Never unpickle untrusted files (pickle can execute code).
 
 ## Split and leakage
 

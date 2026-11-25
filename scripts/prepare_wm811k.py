@@ -74,7 +74,10 @@ def main():
     except Exception as ex:
         raise RuntimeError(
             f'Could not read the existing pickle file {source.resolve()}; '
-            'see docs/DATASET.md for pandas compatibility. '
+            f'Installed pandas: {pd.__version__}. '
+            'WM-811K uses legacy pandas pickle paths; install pandas>=2.2.3,<3 '
+            '(try pandas==2.2.3) in the active environment. '
+            'See docs/DATASET.md for commands and other possible causes. '
             f'Original error: {ex}'
         ) from ex
     required={'waferMap','failureType','lotName'}

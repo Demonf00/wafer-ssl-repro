@@ -191,6 +191,8 @@ python scripts/prepare_wm811k.py --input data/raw/LSWMD.pkl --out data/processed
 python scripts/check_dataset.py --data-dir data/processed
 ```
 
+**Windows / pandas compatibility:** If loading `LSWMD.pkl` fails with `No module named 'pandas.indexes'`, update your existing environment with `uv pip install --python .\.venv\Scripts\python.exe "pandas==2.2.3"`. The project requires `pandas>=2.2.3,<3` because pandas 3.x removed the legacy index mappings. If `scripts/check_dataset.py` is missing, synchronize `main` with `git pull --ff-only` from the repo root. Run the dataset audit only after preparation succeeds. See [DATASET.md](docs/DATASET.md) for details.
+
 The dataset **is not checked into Git**: `LSWMD.pkl` is approximately 2.1 GB, and GitHub has single-file limits. Each teammate should download it from the source using the script. `.gitignore` also excludes processed data, model weights, and private Kaggle tokens. This is intentional; raw data plus reproducible retrieval steps are the dataset delivery mechanism.
 
 For faster first trials, add `--max-unlabeled 50000` during preprocessing. **Record this choice**, because these results are not directly comparable to full-pool experiments.
