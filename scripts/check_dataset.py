@@ -26,7 +26,10 @@ def validate_dataset(root, sample_size=128):
         errors.append("Labeled image/label/lot counts do not match")
     if len(x_u) != len(lot_u):
         errors.append("Unlabeled image/lot counts do not match")
-    if not np.issubdtype(np.asarray(y).dtype, np.integer) or np.any((y < 0) | (y >= N_CLASSES)):
+    valid_labels = np.issubdtype(np.asarray(y).dtype, np.integer)
+    if valid_labels:
+        valid_labels = not bool(np.any((y < 0) | (y >= N_CLASSES)))
+    if not valid_labels:
         errors.append("Labeled class indices must be integers in [0,8]")
     all_indices = []
     for name in ("train", "val", "test"):
@@ -80,7 +83,7 @@ def validate_dataset(root, sample_size=128):
         "image_shape": list(x_l.shape[1:]),
         "split_mode": mode,
         "split_sizes": {k: len(v) for k, v in splits.items()},
-        "class_counts": dict(zip(CLASSES, np.bincount(y, minlength=N_CLASSES).tolist())),
+        "class_counts": dict(zip(CLASSES, np.bincount(y, minlength=N_CLASSES).tolist())) if valid_labels else {},
         "errors": errors,
         "warnings": warnings,
     }
