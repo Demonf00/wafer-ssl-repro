@@ -23,7 +23,7 @@ Open Jupyter from the **repository root**, open `main.ipynb`, set `USE_DEMO_DATA
 
 Additional notebooks: [dataset analysis](notebooks/01_dataset_eda.ipynb) and [cross-experiment comparison](notebooks/02_compare_runs.ipynb). See [notebook guide](docs/NOTEBOOKS.md).
 
-For a **repeatable grid of experiments and seeds** (dry-run by default):
+For a **repeatable grid of experiments and seeds** (dry-run by default; `--data-seed 42` keeps labeled/unlabeled samples identical across `--seeds`):
 
 ```powershell
 python scripts/run_matrix.py --only supervised_10pct,fixmatch_matched --seeds 42 123 456 --amp
@@ -149,9 +149,9 @@ The real 638K unlabeled maps have unknown class priors and cannot be directly co
 
 ### 5. Outputs and evaluation
 
-Each run saves:
+Each run saves (runs are **never overwritten**; choose a new output directory for each experiment):
 
-- `protocol.json`: seed, method, labeled fraction, unlabeled sampling strategy / duplicate diagnostic
+- `protocol.json`: separate training/data seeds, prepared split mode, method, labeled fraction, unlabeled sampling strategy, exact duplicate counts / fraction, and real-U lot exclusions
 - `best.pt`: model checkpoint chosen using **validation macro-F1** (or contrastive loss for SimCLR)
 - `history.json`: per-epoch metrics
 - `test_metrics.json`: test macro-F1, balanced accuracy, accuracy, per-class precision/recall/F1, confusion matrix
@@ -180,3 +180,9 @@ See [docs/REPRODUCTION.md](docs/REPRODUCTION.md), [docs/DATASET.md](docs/DATASET
 ## Collaboration / licenses
 
 Code in this repository is MIT-licensed. External repositories and the WM-811K dataset have their own licenses; **no third-party implementation is copied/vendorized here**. Cite external work accurately. The raw dataset is downloaded directly from its original public source.
+
+## Data integrity and reproducibility notes
+
+The default data sampling seed is fixed at `--data-seed 42`, independent of training `--seed`, so multiple runs with different model seeds retain the **same labeled/unlabeled examples**. Earlier experiments may differ; compare their `protocol.json` carefully.
+
+Under `--split stratified`, real unlabeled examples are *not* filtered by production lot (wafer-level evaluation does not guarantee lot-disjoint generalization). Under `--split lot`, U examples overlapping evaluation lots are excluded. `protocol.json` records any removals. Under uniform/reversed controlled U priors, rare class examples can be duplicated. Always inspect `duplicate_fraction` before interpreting class-prior effects.
