@@ -79,14 +79,23 @@ def make_controlled_unlabeled(available, y, labeled_indices, mode, n_samples, se
     for cls,n in enumerate(target_counts):
         if n == 0: continue
         candidates = available[y[available] == cls]
-        replace = n > len(candidates)
-        if replace: replacements[CLASSES[cls]] = int(n-len(candidates))
-        chunks.append(rng.choice(candidates, size=n, replace=replace))
+        if n <= len(candidates):
+            draws = rng.choice(candidates, size=n, replace=False)
+        else:
+            # Use every available distinct wafer once, then make only the
+            # unavoidable repeated draws. A single choice(replace=True)
+            # unnecessarily drops unique examples and inflates duplicates.
+            extras = rng.choice(candidates, size=n-len(candidates), replace=True)
+            draws = rng.permutation(np.concatenate([candidates, extras]))
+            replacements[CLASSES[cls]] = int(n-len(candidates))
+        chunks.append(draws)
     selected = rng.permutation(np.concatenate(chunks))
     realized = np.bincount(y[selected], minlength=N_CLASSES) / len(selected)
     info = {'mode': mode, 'target_prior': prior.tolist(),
             'realized_prior': realized.tolist(),
             'n_selected': len(selected), 'unique_samples': int(len(np.unique(selected))),
+            'duplicate_count': int(len(selected)-len(np.unique(selected))),
+            'duplicate_fraction': float(1-len(np.unique(selected))/len(selected)),
             'replacement_necessary_for_classes': replacements}
     return selected, info
 
