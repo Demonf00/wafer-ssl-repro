@@ -81,6 +81,14 @@ def make_loaders(args, arrays):
             U,info=make_controlled_unlabeled(unused,y,L,args.prior_mode,args.u_size,data_seed)
             u_maps=arrays['x_l']
             protocol['controlled_prior']=info
+            if info.get('duplicate_fraction', 0) > 0.05:
+                print(
+                    f"WARNING: controlled unlabeled prior '{args.prior_mode}' "
+                    f"reuses {info['duplicate_fraction']:.1%} of selected samples. "
+                    "Treat class-prior conclusions as confounded by oversampling; "
+                    "see protocol.json.",
+                    flush=True,
+                )
         else:
             u_maps=arrays['x_u'];U=np.arange(len(u_maps))
             # Excluding evaluation lots is necessary for an explicit
@@ -217,6 +225,9 @@ def run(args):
             score=val['macro_f1']
         history.append({'epoch':epoch+1,'train':tr,'val':{
             k:v for k,v in val.items() if k not in ('report','confusion_matrix')}})
+        # Persist each completed epoch so interrupted GPU runs retain useful
+        # diagnostics; this is NOT resume support.
+        (out/'history.json').write_text(json.dumps(history,indent=2),encoding='utf8')
         print(f'epoch {epoch+1}/{args.epochs}: loss={list(tr.values())[0]:.4f}, score={score:.4f}',flush=True)
         if score>best:
             best=score
