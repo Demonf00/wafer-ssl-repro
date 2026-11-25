@@ -1,6 +1,6 @@
 # Wafer Catcher · Wafer SSL Reproducibility
 
-**CS7643 Group Project | WM-811K | Project 4 (Reproducibility) + semi-/self-supervised learning**
+**CS7643 Group Project | WM-811K | 5 model families: supervised CNN, semi-/self-supervised CNN, pretrained Transformer**
 
 > **Status: experimental starter repository, not a published-paper reproduction.** The code is prepared for training but the real WM-811K results have **not** been run or verified here. The dual-head implementation is a **prototype** pending a paper-level methodological audit, not a 1:1 reconstruction of the original Dual-Head CNN.
 
@@ -120,7 +120,7 @@ The dataset **is not checked into Git**: `LSWMD.pkl` is approximately 2.1 GB, an
 
 For faster first trials, add `--max-unlabeled 50000` during preprocessing. **Record this choice**, because these results are not directly comparable to full-pool experiments.
 
-### 3. Train the four model paths
+### 3. Train the original four model paths
 
 **A. Supervised ResNet-18, 10% labeled data**
 
