@@ -158,7 +158,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first (for
 
 ```powershell
 uv python install 3.11
-uv venv --python 3.11
+if (-not (Test-Path .\.venv\Scripts\python.exe)) { uv venv --python 3.11 }
 .\.venv\Scripts\Activate.ps1
 # CUDA 12.8 build; use a PyTorch-supported alternative for CPU or other CUDA setups.
 uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
@@ -172,7 +172,8 @@ The editable install includes the project, Jupyter, Kaggle download support, and
 
 ```powershell
 python scripts\make_demo_data.py
-python scripts\train.py --data-dir data\demo --method supervised --epochs 1 --steps-per-epoch 1 --batch-size 4 --cpu --output runs\demo-supervised
+$run = "runs/demo-supervised-$(Get-Date -Format yyyyMMdd-HHmmssfff)"
+python scripts\train.py --data-dir data\demo --method supervised --epochs 1 --steps-per-epoch 1 --batch-size 4 --cpu --output $run
 python -m pytest -q
 ```
 

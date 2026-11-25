@@ -8,7 +8,7 @@ from wafer_ssl.data import make_controlled_unlabeled
 from wafer_ssl.engine import make_loaders, run
 
 
-def test_data_selection_independent_of_training_seed():
+def test_data_selection_independent_of_training_seed(tmp_path):
     # Nine classes appear 10 times each; train set has eight each.
     y = np.tile(np.arange(9), 10)
     arrays = {
@@ -27,7 +27,7 @@ def test_data_selection_independent_of_training_seed():
                            batch_size=4, unlabeled_batch_size=4,
                            workers=0, label_fraction=0.25, data_seed=42,
                            seed=42, prior_mode="matched", u_size=27,
-                           unlabeled_source="controlled")
+                           unlabeled_source="controlled", data_dir=str(tmp_path))
     _, protocol_a, selected_a = make_loaders(args, arrays)
     args.seed = 123
     _, protocol_b, selected_b = make_loaders(args, arrays)
@@ -35,6 +35,7 @@ def test_data_selection_independent_of_training_seed():
     assert protocol_a["controlled_prior"] == protocol_b["controlled_prior"]
     assert protocol_a["data_seed"] == 42 == protocol_b["data_seed"]
     assert protocol_a["seed"] != protocol_b["seed"]
+    assert protocol_a["split_mode"] == protocol_b["split_mode"] == "stratified"
 
 
 def test_controlled_sampling_includes_all_available_rare_examples_before_repeats():
