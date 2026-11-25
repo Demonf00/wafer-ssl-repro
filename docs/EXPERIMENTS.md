@@ -13,10 +13,17 @@ After initial signals are established, rerun selected comparisons with 3+ random
 
 `protocol.json` records chosen priors, the number of unique U examples, and whether rare-class oversampling required duplication. A truly uniform or flipped U prior is not possible at large sample sizes without repetition when a class is as scarce as Near-full; avoid mistaking data replication effects for class-prior effects.
 
-## Division of work (draft)
+## Division of work (draft — four group members)
 
-- **Person A:** WM-811K audits/splits, supervised ResNet, metric harness and class imbalance summaries.
-- **Person B:** FixMatch implementation, wafer augmentation ablations and matched/mismatched U protocol.
-- **Person C:** Dual-Head paper audit/reconstruction, SimCLR self-supervised comparison and controlled ablations.
+- **Data and protocol:** WM-811K preprocessing, fixed labeled budget, split/lot audits, controlled U priors.
+- **Supervised baselines:** ResNet-18 training, class imbalance metrics, baseline ablations.
+- **Semi-supervised:** FixMatch training, pseudo-label diagnostics, prior-shift experiments.
+- **Reproduction and analysis:** Audit/reconstruct paper-faithful Dual-Head, SimCLR optional comparison, report figures and statistical analysis.
 
-All members should contribute training/experimental analysis and review the protocol together. Final model assignments can change.
+Each group member should review the methodology and share responsibility for validation and interpretation; implementation ownership can be adjusted during the project.
+
+### Main hypothesis to verify
+
+Under a fixed labeled training budget, standard semi-supervised pseudo-labeling may improve minority-class macro-F1 when labeled and unlabeled class priors match, but its gains may diminish when priors shift. A correctly reproduced imbalance-aware method may be more robust. These are hypotheses, **not observed results**.
+
+**Important control:** the reversed-prior scenario can require extreme duplication of rare wafers. Report `duplicate_fraction` and avoid treating duplicated draws as independent examples; consider a smaller feasible U size or restricted-class stress test.
