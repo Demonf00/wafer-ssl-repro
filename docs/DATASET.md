@@ -50,3 +50,7 @@ If you do have `LSWMD.pkl` but Pandas says the pickle could not be read, that is
 ## Fixed data sampling seed and repeated samples
 
 Use `--seed` to control model initialization and stochastic training; use `--data-seed` to control selection of labeled and unlabeled training examples. The default `--data-seed 42` deliberately holds the data budget fixed across different training seeds. Controlled uniform or reversed class priors can require sampling rare maps multiple times: `protocol.json` includes `duplicate_count`, `duplicate_fraction`, and per-class replacement information. **A high duplicate fraction invalidates a claim of a pure class-prior effect**; reduce unlabeled pool size, switch to a no-replacement feasible subset, or analyze this confound explicitly.
+
+## Validate before training
+
+After preprocessing, run `python scripts/check_dataset.py --data-dir data/processed`. This reads mmap-backed arrays, checks shapes and label ranges, confirms train/validation/test partition disjointness, samples wafer map die codes and reports whether the chosen lot-splitting policy is consistent. It does not load the entire dataset into RAM. A warning about overlapping lots is expected for the default stratified split, but **not** for a lot-disjoint split. Fix any reported errors before launching the main notebook.
