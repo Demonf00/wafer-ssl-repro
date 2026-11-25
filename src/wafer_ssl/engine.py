@@ -198,7 +198,6 @@ def run(args):
     device=torch.device('cuda' if torch.cuda.is_available() and not args.cpu else 'cpu')
     protocol.update({'device':str(device),'classes':list(CLASSES),
                      'disclaimer':'The dualhead option is a prototype, not a paper-faithful reproduction.'})
-    write_protocol(out,protocol)
     if args.method=='dualhead': model=DualHead(args.backbone)
     elif args.method=='simclr-pretrain':model=SimCLR(args.backbone)
     elif args.method=='dinov2': model=DINOv2Small(finetune=getattr(args,'vit_finetune',False))
@@ -209,11 +208,13 @@ def run(args):
                          'transformer_checkpoint':'timm/vit_small_patch14_dinov2.lvd142m',
                          'transformer_input_size':224,
                          'transformer_note':'Uses external SSL pretraining; never uses WM-811K unlabeled data.'})
-        write_protocol(out,protocol)
     if args.init_backbone:
         checkpoint=torch.load(args.init_backbone,map_location='cpu',weights_only=True)
         model.backbone.load_state_dict(checkpoint['backbone'],strict=True)
     model.to(device)
+    # Do not leave a nonempty, un-rerunnable directory when a first-time
+    # pretrained weight download or model initialization fails.
+    write_protocol(out,protocol)
     optimizer=torch.optim.AdamW((p for p in model.parameters() if p.requires_grad),lr=args.lr,weight_decay=args.weight_decay)
     scaler=torch.amp.GradScaler('cuda',enabled=(args.amp and device.type=='cuda'))
     labels=arrays['y_l'][labeled_ids]
