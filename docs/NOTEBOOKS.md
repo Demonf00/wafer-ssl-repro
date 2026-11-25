@@ -32,7 +32,7 @@ Choose the `.venv` Python interpreter in VS Code. For CPU-only or other CUDA set
 
 1. Download the Kaggle WM-811K archive using `python scripts/download_dataset.py`, and prepare with `python scripts/prepare_wm811k.py --input data/raw/LSWMD.pkl --out data/processed`.
 2. Open `main.ipynb` from JupyterLab started in the repo root.
-3. In **Experiment settings**, set `METHOD="supervised"`, `BACKBONE="resnet18"`, `LABEL_FRACTION=0.10`, `RUN_NAME="supervised-resnet18-seed42"`.
+3. In **Experiment settings**, keep `DATA_SEED=42` fixed when changing `SEED`, and set `METHOD="supervised"`, `BACKBONE="resnet18"`, `LABEL_FRACTION=0.10`, `RUN_NAME="supervised-resnet18-seed42"`.
 4. Run the GPU check and EDA cells. No full 2.1GB pickle reload is needed; `.npy` arrays are memory mapped.
 5. Set `RUN_TRAINING=True` in the explicit training cell. Training executes via `scripts/train.py` and writes `runs/<RUN_NAME>/`.
 6. The remaining notebook cells read `history.json`, `protocol.json`, `test_metrics.json`; inspect loss, val macro-F1, confusion matrix, class F1.
@@ -70,3 +70,11 @@ A single run can be **more demanding** than it seems, especially when it include
 - The unknown label distribution of naturally unlabeled WM-811K cannot be manipulated by true class without extra labels.
 - `dualhead` is **not a faithful replication** of the original DHCNN paper yet; document architecture and loss discrepancies before making reproduction claims.
 - Do not commit `runs/`, `reports/`, raw dataset, pickle files or model checkpoints to GitHub. The repository code can be shared, but the original data must be sourced through Kaggle.
+
+
+## Safety and data-prior diagnostics
+
+- CLI and Notebook runs refuse to write into a **nonempty** output directory. Use a fresh `RUN_NAME` for every experiment; a failed/incomplete run is not automatically resumed.
+- Multi-seed experiments vary the **training seed** while keeping `--data-seed 42` fixed. Earlier runs created before this change may have different labeled subsets despite the same labeled fraction.
+- Inspect `controlled_prior.duplicate_fraction` in `protocol.json`. When changing U priors, uniform/reversed sampling may reuse extremely rare wafer maps; these comparisons need a duplication-control ablation.
+- With default **stratified** data preparation, naturally unlabeled examples are not excluded by lot. With `--split lot`, all U from held-out evaluation lots are filtered. The protocol reports the number excluded.
