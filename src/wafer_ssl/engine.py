@@ -65,10 +65,17 @@ def make_loaders(args, arrays):
     loaders={'train':loader(ds_l,args.batch_size,True),
              'val':loader(ds_val,args.batch_size),
              'test':loader(ds_test,args.batch_size)}
+    # Wafer-level stratified splits are not lot-disjoint. Only apply lot
+    # exclusion for a dataset intentionally prepared with --split lot.
+    metadata_path=Path(args.data_dir)/'metadata.json'
+    metadata=json.loads(metadata_path.read_text(encoding='utf8')) if metadata_path.exists() else {}
+    split_mode=metadata.get('split','stratified')
     protocol={'seed':args.seed,'data_seed':data_seed,'label_fraction':args.label_fraction,'labeled_train_size':len(L),
               'train_split_size':len(splits['train']),'validation_size':len(splits['val']),
               'test_size':len(splits['test']),'method':args.method,'backbone':args.backbone,
-              'unlabeled_source':args.unlabeled_source}
+              'unlabeled_source':args.unlabeled_source,'split_mode':split_mode,
+              'prepared_image_size':metadata.get('image_size'),
+              'preparation_seed':metadata.get('seed')}
     if args.method!='supervised' and args.method!='simclr-finetune':
         if args.unlabeled_source=='controlled':
             U,info=make_controlled_unlabeled(unused,y,L,args.prior_mode,args.u_size,data_seed)
@@ -76,14 +83,22 @@ def make_loaders(args, arrays):
             protocol['controlled_prior']=info
         else:
             u_maps=arrays['x_u'];U=np.arange(len(u_maps))
-            # For lot-disjoint split, filter truly unlabeled samples from
-            # held-out evaluation lots. This is conservative leakage control.
-            valtest=np.concatenate([splits['val'],splits['test']])
-            held_out_lots=set(arrays['lot_l'][valtest].tolist())
-            U=U[~np.isin(arrays['lot_u'],list(held_out_lots))]
+            # Excluding evaluation lots is necessary for an explicit
+            # lot-disjoint protocol, but would eliminate most real U samples
+            # under a random wafer-level stratified split.
+            before_filter=len(U)
+            if split_mode=='lot':
+                valtest=np.concatenate([splits['val'],splits['test']])
+                held_out_lots=set(arrays['lot_l'][valtest].tolist())
+                U=U[~np.isin(arrays['lot_u'],list(held_out_lots))]
+            elif split_mode!='stratified':
+                raise ValueError(f'Unrecognized dataset split mode: {split_mode}')
+            eligible=len(U)
             if args.u_size and len(U)>args.u_size:
                 U=np.random.default_rng(data_seed).choice(U,args.u_size,replace=False)
             protocol['real_unlabeled_size']=len(U)
+            protocol['real_unlabeled_eligible']=eligible
+            protocol['real_unlabeled_excluded_lot_overlap']=before_filter-eligible
         if len(U)<2: raise ValueError('Need at least 2 unlabeled samples')
         kind='simclr' if args.method=='simclr-pretrain' else 'unlabeled'
         ds_u=WaferDataset(u_maps,U,None,kind)
