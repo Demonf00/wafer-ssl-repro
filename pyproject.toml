@@ -14,7 +14,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "nbformat>=5", "matplotlib>=3.8"]
-notebook = ["jupyterlab>=4", "ipykernel>=6", "nbformat>=5", "matplotlib>=3.8"]
+notebook = ["jupyterlab>=4", "ipykernel>=6", "nbformat>=5", "matplotlib>=3.8", "timm>=1.0.15,<2"]
+transformer = ["timm>=1.0.15,<2"]
 download = ["kaggle>=1.6"]
 
 [tool.setuptools.packages.find]
