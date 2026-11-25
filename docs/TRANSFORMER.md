@@ -44,7 +44,7 @@ palette, checkpoint model name, random seed and dataset split.
 
 ## Installation
 
-In PowerShell, with a working CUDA PyTorch build already installed:
+In PowerShell, with **either a compatible CPU-only or CUDA PyTorch build already installed**:
 
 ```powershell
 git pull --ff-only
@@ -77,7 +77,7 @@ family): unfreeze with `--vit-finetune` and use a smaller learning rate/batch:
 python scripts/train.py --method dinov2 --vit-finetune --label-fraction 0.10 --data-seed 42 --seed 42 --batch-size 4 --lr 0.00001 --output runs/dinov2-ft-seed42 --amp
 ```
 
-For the RTX 5070 Ti 16GB, start with batch 8-16 for the frozen baseline and 4
+For the RTX 5070 Ti 16GB, start with batch 8-16 for the frozen baseline and 2-4
 for full fine-tuning. If OOM occurs, halve the batch; no runtime guarantee is
 claimed. DINOv2 does not use the `--unlabeled-source`, `--prior-mode`, or
 `--u-size` arguments.
@@ -103,3 +103,7 @@ Then add `--execute` after checking command options and available GPU time.
 - The choice of palette/224 resizing needs an ablation or at least a limitation
   statement if it materially affects results.
 - Do not tune hyperparameters using the held-out test set.
+
+## CPU-only inference and training
+
+DINOv2-Small **does not require a GPU**. Add `--cpu` to either training command above (for linear probing, try `--batch-size 2 --epochs 1 --steps-per-epoch 1` on synthetic test data). It still requires `timm` and the public pretrained checkpoint to be downloaded/cached, and inference on a CPU can be much slower than ResNet. When a CUDA-enabled PyTorch environment exists, `--cpu` forces CPU without replacing your GPU PyTorch installation. For the complete five-model requirements and CPU smoke tests, see [MODELS.md](MODELS.md).
