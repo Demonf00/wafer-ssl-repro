@@ -7,7 +7,7 @@ def parser():
     p.add_argument('--method',required=True,choices=['supervised','fixmatch','dualhead','simclr-pretrain','simclr-finetune','dinov2'])
     p.add_argument('--data-dir',default='data/processed')
     p.add_argument('--output',default='runs/experiment')
-    p.add_argument('--backbone',choices=['resnet10','resnet18'],default='resnet18')
+    p.add_argument('--backbone',choices=['resnet10','resnet18','dinov2_vits14'],default='resnet18')
     p.add_argument('--epochs',type=int,default=30)
     p.add_argument('--batch-size',type=int,default=32)
     p.add_argument('--unlabeled-batch-size',type=int,default=64)
