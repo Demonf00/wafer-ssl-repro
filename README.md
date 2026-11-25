@@ -78,6 +78,63 @@ python scripts/train.py --method supervised --data-dir data/demo --epochs 1 --st
 Use **separate output directories** for each run (the project prevents overwriting experiment results). For the other four complete smoke-test commands and environment installation, see [MODELS.md](docs/MODELS.md).
 
 
+
+## Team workflow: CPU-only teammates + one GPU training machine
+
+**Recommended division of work:** Not every group member needs an NVIDIA GPU. Teammates with CPU-only laptops can implement and review models, inspect WM-811K splits and class imbalance, write tests, run small synthetic-data smoke tests, analyze saved `history.json` / `test_metrics.json`, prepare plots, and contribute to the report. The team member with the **RTX 5070 Ti (16GB VRAM)** can run full WM-811K experiments and multiple training seeds across **all five model families**, then share result summaries and figures. A 16GB GPU is a reasonable target for the listed starting batch sizes, **not a guarantee of zero OOM or no CUDA compatibility issues**.
+
+**CPU support is real:** The training CLI selects CPU automatically if CUDA is unavailable. Any teammate can explicitly add `--cpu` to a command or set `CPU_ONLY=True` in `main.ipynb`. For a small proof-of-execution, `--epochs 1 --steps-per-epoch 1 --batch-size 2` is sufficient for the CNNs and for DINOv2's frozen linear probe. For FixMatch/Dual-Head or SimCLR pretraining, also set `--unlabeled-batch-size 4` and use enough unlabeled examples for one batch. Small CPU runs demonstrate only that the implementation executes; **they are not meaningful WM-811K accuracy/throughput benchmarks**.
+
+### Team setup and verification checklist (PowerShell)
+
+Each teammate should install an appropriate **CPU-only or CUDA-capable PyTorch build** for their machine, then use the same editable project dependencies:
+
+```powershell
+git pull --ff-only
+uv pip install --python .\.venv\Scripts\python.exe -r requirements.txt
+
+# Confirm Python imports; False is expected on CPU-only machines.
+python -c "import torch, timm; print('PyTorch:', torch.__version__, '| CUDA:', torch.cuda.is_available())"
+
+# No GitHub CI is configured; run tests locally.
+python -m pytest -q
+
+# Synthetic data only: checks the code without downloading WM-811K.
+python scripts/make_demo_data.py
+
+# CPU smoke test for supervised ResNet (pick a unique output directory).
+python scripts/train.py --method supervised --data-dir data/demo --label-fraction 0.1 --epochs 1 --steps-per-epoch 1 --batch-size 4 --cpu --output runs/team-cpu-resnet-smoke
+```
+
+**Test all five methods before committing to long GPU runs:** [MODELS.md](docs/MODELS.md#cpu-only-smoke-checks-no-real-dataset-required) includes working command templates for ResNet, FixMatch, Dual-Head, SimCLR pretraining and downstream fine-tuning, and DINOv2. SimCLR counts as one family even though it requires *two* commands. Use a **different output folder** for each attempt: existing runs cannot be overwritten or automatically resumed. DINOv2 requires `timm` and its public pretrained weights (downloaded on first use); CPU-only teammates may need internet access and enough RAM for the checkpoint.
+
+### Notebook defaults for a quick CPU smoke test
+
+Run `python scripts/make_demo_data.py`, open `main.ipynb`, and set:
+
+```python
+USE_DEMO_DATA = True
+CPU_ONLY = True
+EPOCHS = 1
+STEPS_PER_EPOCH = 1
+BATCH_SIZE = 2
+UNLABELED_BATCH_SIZE = 4
+AMP = False
+RUN_NAME = "cpu-smoke-unique-name"  # Change this every time you run.
+# Select one of: supervised, fixmatch, dualhead, simclr-pretrain,
+# simclr-finetune (needs INIT_BACKBONE), or dinov2.
+METHOD = "supervised"
+```
+
+For a real run, change `USE_DEMO_DATA=False`, confirm `data/processed/` exists, turn on `RUN_TRAINING=True` in the training cell, use a unique `RUN_NAME`, and choose appropriate epochs/batches. The **GPU owner** can leave `CPU_ONLY=False` and use `AMP=True` when CUDA is supported. For SimCLR, **pretrain first**, then set `INIT_BACKBONE` to the pretraining run's `best.pt` before fine-tuning. For DINOv2, start with `VIT_FINETUNE=False` (frozen ViT) and lower batch sizes; optional full ViT fine-tuning needs more memory and a lower learning rate.
+
+**Keep the research protocol shared:** every team member should use identical preprocessed split definitions and `DATA_SEED=42` for model comparisons; vary `SEED` to measure training variability. Don't tune on the test set. Share experiment settings, protocol JSON files, metrics and figures, **not Git-tracked raw wafer data or private Kaggle tokens**.
+
+### What is and isn't verified
+
+The repo includes unit tests and synthetic-data smoke-test entry points, and code paths for all five models on CPU and CUDA. However, **the current five-model configuration has not been proven end-to-end on every teammate's machine or on the RTX 5070 Ti with the full WM-811K dataset**. In particular, loading DINOv2 pretrained weights, Windows / PyTorch / CUDA compatibility, memory usage at chosen batch sizes, and faithful reproduction of the 2024 Dual-Head method remain separate verification tasks. Run the local tests and one-step smoke checks first; only then increase the experiment budget.
+
+
 ## Fix: Windows `Failed to canonicalize script path` (uv/PowerShell)
 
 If PowerShell prints `Failed to canonicalize script path` for `pip` or `kaggle`, the issue is an executable wrapper, not the WM-811K pickle. Do **not** invoke `pip.exe` or `kaggle.exe`. From the repo root, with `.venv` already created:
