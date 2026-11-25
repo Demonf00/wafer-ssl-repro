@@ -4,7 +4,7 @@ from wafer_ssl.engine import run
 
 def parser():
     p=argparse.ArgumentParser(description='Wafer-SSL research baselines')
-    p.add_argument('--method',required=True,choices=['supervised','fixmatch','dualhead','simclr-pretrain','simclr-finetune'])
+    p.add_argument('--method',required=True,choices=['supervised','fixmatch','dualhead','simclr-pretrain','simclr-finetune','dinov2'])
     p.add_argument('--data-dir',default='data/processed')
     p.add_argument('--output',default='runs/experiment')
     p.add_argument('--backbone',choices=['resnet10','resnet18'],default='resnet18')
@@ -27,6 +27,7 @@ def parser():
     p.add_argument('--workers',type=int,default=0,help='Zero is safest on Windows')
     p.add_argument('--amp',action='store_true',help='Use CUDA mixed precision')
     p.add_argument('--cpu',action='store_true')
+    p.add_argument('--vit-finetune',action='store_true',help='DINOv2 only: unfreeze pretrained ViT (use batch 4-8 and a low LR); default is frozen linear probe')
     return p
 
 if __name__=='__main__': run(parser().parse_args())
