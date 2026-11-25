@@ -24,7 +24,7 @@ Test these using a fixed labeled budget and data seed, the same held-out split, 
 
 **Open [main.ipynb](main.ipynb) to configure and run experiments interactively (including the fifth DINOv2 Transformer baseline).** Notebook cells show dataset samples, class imbalance, GPU information, training curves, per-class F1, confusion matrices and a summary of completed runs. Edit **Section 1: Experiment settings** to choose a method and hyperparameters. The notebook launches the **same training CLI** as the scripts; models are **not duplicated** inside notebooks.
 
-Install CUDA-compatible PyTorch first (Windows / RTX 5070 Ti instructions below). Then:
+Install CPU- or CUDA-compatible PyTorch first for your machine (Windows / RTX 5070 Ti instructions below). Then:
 
 ```powershell
 uv pip install -e ".[notebook,download,dev]"
@@ -44,21 +44,39 @@ python scripts/run_matrix.py --only supervised_10pct,fixmatch_matched --seeds 42
 
 > Data splits, labeled fractions, priors, seed values and backbone differences matter. Do not tune on test metrics, and do not call the two-head prototype an exact DHCNN reproduction.
 
-## What's included
+## Models, data and compute requirements
 
-| Method | Command | Status |
-|---|---|---|
-| Supervised ResNet-18 | `--method supervised` | Runnable baseline |
-| FixMatch-style pseudo-label + consistency | `--method fixmatch` | Runnable baseline (wafer-specific augmentation; not original author's exact pipeline) |
-| Shared ResNet-10/18 dual-head classifier | `--method dualhead --backbone resnet10` | **Research prototype; not paper-faithful DHCNN** |
-| SimCLR-style self-supervised encoder | `--method simclr-pretrain` | Runnable baseline |
-| SimCLR supervised fine-tuning | `--method simclr-finetune --init-backbone ...` | Runnable baseline |
-| **Pretrained DINOv2-Small (ViT-S/14)** | `--method dinov2` | **Fifth model**: frozen encoder + 9-class linear head; optional fine-tuning |
-| Labeled/unlabeled prior mismatch | `--prior-mode matched/uniform/reversed` | Controlled synthetic splits of real labeled data |
-| Naturally unlabeled WM-811K | `--unlabeled-source real` | Supports sample/all of real unlabeled maps |
-| WM-811K loading, metrics, saved protocol | `scripts/prepare_wm811k.py`, output JSON | Included |
-| Interactive Jupyter experiments & plots | `main.ipynb`, `notebooks/` | Included |
-| Experiment matrix / multiple seeds | `scripts/run_matrix.py` | Dry-run by default |
+**There are five model families, not six**: SimCLR has a self-supervised pretraining stage and a supervised fine-tuning stage. All five support CPU-only execution via `--cpu`, but CPU is recommended for **smoke tests**, not full WM-811K runs with many seeds.
+
+| Model family | CLI method(s) | Needs labeled WM-811K | Needs unlabeled WM-811K | GPU required? |
+|---|---|---|---|---|
+| **1. ResNet-18** (supervised CNN) | `supervised` | Yes | No | No; recommended for full training |
+| **2. FixMatch-style** (semi-supervised CNN) | `fixmatch` | Yes | Yes | No; strongly recommended |
+| **3. Dual-Head CNN prototype** (imbalance-aware SSL) | `dualhead --backbone resnet10` | Yes | Yes | No; recommended |
+| **4. SimCLR** (self-supervised CNN) | `simclr-pretrain` → `simclr-finetune` | Fine-tuning | Pretraining | No; strongly recommended |
+| **5. DINOv2-Small ViT** (pretrained Transformer) | `dinov2` | Yes | No | No; recommended, including linear probing |
+
+**Read [the full model and hardware guide](docs/MODELS.md)** for per-model CPU/GPU settings, recommended batches, dependencies, and runnable PowerShell smoke-test commands. For DINOv2-specific details, see [TRANSFORMER.md](docs/TRANSFORMER.md).
+
+DINOv2 **does not use the WM-811K unlabeled pool**. It loads a public pretrained ViT-S/14 checkpoint (external image pretraining) via `timm`, and trains a nine-class linear head by default. The `dualhead` method is an **experimental prototype, not a 1:1 reproduction** of the 2024 paper. These distinctions must be stated when comparing final results.
+
+### CPU-only vs RTX 5070 Ti
+
+- **CPU-only:** All five models work on CPU; run with `--cpu` to force it even when CUDA is installed. Do not add `--amp` for CPU. The tiny synthetic smoke-test commands in [MODELS.md](docs/MODELS.md) validate code without requiring a GPU.
+- **RTX 5070 Ti 16GB:** Suitable for all five baseline configurations. Start with ResNet batch 32, FixMatch and Dual-Head labeled batch 16–32 / unlabeled batch 32–64, SimCLR unlabeled batch 32–64, and DINOv2 frozen linear-probe batch 8–16. For optional full DINOv2 fine-tuning start around batch 2–4 and LR 1e-5. These are initial settings, not measured memory guarantees.
+- **Host memory / disk:** The original WM-811K pickle needs substantial **system RAM** (often more than 8GB) for preprocessing, regardless of GPU; have multiple GB of free disk space.
+- **Dependencies:** `pip install -r requirements.txt` or `uv pip install -e ".[notebook,download,dev]"` now includes **`timm`**, JupyterLab, Kaggle, and optional local tests. Install the appropriate CPU or CUDA PyTorch wheel first. You do not need Kaggle at training time after the dataset is prepared.
+
+### One model CPU smoke test
+
+After `python scripts/make_demo_data.py`, for example:
+
+```powershell
+python scripts/train.py --method supervised --data-dir data/demo --epochs 1 --steps-per-epoch 1 --batch-size 4 --cpu --output runs/cpu-smoke-resnet
+```
+
+Use **separate output directories** for each run (the project prevents overwriting experiment results). For the other four complete smoke-test commands and environment installation, see [MODELS.md](docs/MODELS.md).
+
 
 ## Fix: Windows `Failed to canonicalize script path` (uv/PowerShell)
 
@@ -120,7 +138,7 @@ The dataset **is not checked into Git**: `LSWMD.pkl` is approximately 2.1 GB, an
 
 For faster first trials, add `--max-unlabeled 50000` during preprocessing. **Record this choice**, because these results are not directly comparable to full-pool experiments.
 
-### 3. Train the original four model paths
+### 3. Original four model families (SimCLR has two stages)
 
 **A. Supervised ResNet-18, 10% labeled data**
 
@@ -149,7 +167,7 @@ python scripts/train.py --method simclr-finetune --init-backbone runs/simclr-pre
 
 For the **full** naturally unlabeled pool, use `--unlabeled-source real --u-size 0` after preparing the full dataset. This runs more work but does not require all images to fit in GPU VRAM at once.
 
-### 3A. Fifth model: pretrained Transformer (DINOv2-Small)
+### 3E. Fifth model: pretrained Transformer (DINOv2-Small)
 
 Existing public checkpoint: **[timm/vit_small_patch14_dinov2.lvd142m](https://huggingface.co/timm/vit_small_patch14_dinov2.lvd142m)**. This is a **self-supervised pretrained ViT-S/14**, not a transformer trained on the WM-811K unlabeled pool. It is a *transfer-learning comparison* suggested by the course TA; report external pretraining separately from the four existing methods.
 
@@ -169,7 +187,7 @@ The first run downloads the public pretrained weights into the local timm/Huggin
 python scripts/train.py --method dinov2 --vit-finetune --label-fraction 0.1 --data-seed 42 --seed 42 --batch-size 4 --lr 0.00001 --output runs/dinov2-finetune-seed42 --amp
 ```
 
-For an RTX 5070 Ti 16GB, use batch 8–16 for the frozen linear probe and start with 4 for full fine-tuning. The default 30–epoch / 200 steps-per-epoch schedule is only a starting point, not a validated benchmark. Compare macro-F1 and rare-class recall, but **do not infer that ViT is superior to CNN purely by comparing a large externally pretrained model with randomly initialized ResNet**. A fair separate architecture comparison would control pretraining.
+For an RTX 5070 Ti 16GB, use batch 8–16 for the frozen linear probe and start with 2–4 for full fine-tuning; CPU is supported but usually slower. The default 30–epoch / 200 steps-per-epoch schedule is only a starting point, not a validated benchmark. Compare macro-F1 and rare-class recall, but **do not infer that ViT is superior to CNN purely by comparing a large externally pretrained model with randomly initialized ResNet**. A fair separate architecture comparison would control pretraining.
 
 See [the Transformer protocol](docs/TRANSFORMER.md).
 
