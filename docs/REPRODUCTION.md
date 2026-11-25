@@ -1,4 +1,4 @@
-# Reproduction plan — not yet verified
+# Reproduction plan — five model families; publication reproduction not yet verified
 
 ## Paper: Dual-Head CNN (ESWA, 2024)
 
@@ -28,3 +28,7 @@ Before claiming published-results reproduction, researchers must verify the pape
 ## DINOv2-Small pretrained Transformer comparison
 
 `--method dinov2` loads the public `timm/vit_small_patch14_dinov2.lvd142m` weights. A frozen encoder + new 9-class head is the default; use `--vit-finetune` for an optional end-to-end adaptation. Inputs are recolored from 0/1/2 die-code maps and nearest-neighbor resized to 224x224. **This is an externally pretrained transfer-learning comparison**, not a reproduction of a published WM-811K-specific Transformer result, and not a method trained on WM-811K U. Record the checkpoint, external pretraining, input transformations, labeled budget, model seed and data seed. See [TRANSFORMER.md](TRANSFORMER.md).
+
+## CPU/GPU and all five methods
+
+All five model families support CPU-only training and evaluation through `scripts/train.py --cpu`. GPU acceleration is recommended for meaningful datasets, especially FixMatch-style SSL and SimCLR. DINOv2-Small can run on CPU with an external pretrained checkpoint, but it still needs `timm` and the public weights (first use requires a download). Frozen linear probing is the recommended first Transformer experiment. See [MODELS.md](MODELS.md) for method-by-method data requirements, command examples and batch settings. 
