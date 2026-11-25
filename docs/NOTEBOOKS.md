@@ -4,7 +4,7 @@ This repo uses notebooks **for exploration** and ordinary Python modules **for r
 
 ## One-time setup on Windows (RTX 5070 Ti 16 GB)
 
-Use Python 3.11 and an NVIDIA driver / CUDA-enabled PyTorch wheel that supports the Blackwell GPU (see README).
+Use Python 3.11. For 5070 Ti training, install a compatible CUDA-enabled PyTorch wheel; for machines without an NVIDIA GPU, use a CPU PyTorch wheel. **Every model supports `--cpu`** (see [five-model compute guide](MODELS.md)).
 
 ```powershell
 uv python install 3.11
@@ -33,10 +33,10 @@ Choose the `.venv` Python interpreter in VS Code. For CPU-only or other CUDA set
 1. Download the Kaggle WM-811K archive using `python scripts/download_dataset.py`, and prepare with `python scripts/prepare_wm811k.py --input data/raw/LSWMD.pkl --out data/processed`.
 2. Open `main.ipynb` from JupyterLab started in the repo root.
 3. In **Experiment settings**, keep `DATA_SEED=42` fixed when changing `SEED`, and set `METHOD="supervised"`, `BACKBONE="resnet18"`, `LABEL_FRACTION=0.10`, `RUN_NAME="supervised-resnet18-seed42"`.
-4. Run the GPU check and EDA cells. No full 2.1GB pickle reload is needed; `.npy` arrays are memory mapped.
+4. Check the selected device. `CPU_ONLY=True` in the main notebook forces CPU even if CUDA is available. Run the EDA cells. No full 2.1GB pickle reload is needed; `.npy` arrays are memory mapped.
 5. Set `RUN_TRAINING=True` in the explicit training cell. Training executes via `scripts/train.py` and writes `runs/<RUN_NAME>/`.
 6. The remaining notebook cells read `history.json`, `protocol.json`, `test_metrics.json`; inspect loss, val macro-F1, confusion matrix, class F1.
-7. Repeat with `METHOD="fixmatch"` and `METHOD="dualhead"`, **changing RUN_NAME**. For FixMatch prior experiments, set `UNLABELED_SOURCE="controlled"` and switch `PRIOR_MODE` between matched/uniform/reversed.
+7. Repeat with `METHOD="fixmatch"`, `METHOD="dualhead"`, `METHOD="simclr-pretrain"` → `"simclr-finetune"`, and `METHOD="dinov2"` (the **five model families**). Always change `RUN_NAME`. For controlled FixMatch/dual-head prior experiments, set `UNLABELED_SOURCE="controlled"` and change `PRIOR_MODE` between matched/uniform/reversed.
 
 ## Self-supervised workflow
 
@@ -81,4 +81,11 @@ A single run can be **more demanding** than it seems, especially when it include
 
 ## Fifth model: DINOv2-Small pretrained Transformer
 
+The fifth model is available via `METHOD="dinov2"` in `main.ipynb` and `--method dinov2` in the training CLI. It is **not** a replacement for Dual-Head or a model trained on the WM-811K unlabeled pool. `timm` is installed by `-e ".[notebook,download,dev]"` or `pip install -r requirements.txt`. It works on CPU using `CPU_ONLY=True`, but forward passes of a 224x224 ViT are significantly slower than the small CNNs.
+
+
 In `main.ipynb`, set `METHOD="dinov2"`, `VIT_FINETUNE=False`, `BATCH_SIZE=16`, `LABEL_FRACTION=0.10`, `SEED=42`, and `DATA_SEED=42`. Select a unique `RUN_NAME` such as `dinov2-linear-seed42`. The `BACKBONE` setting is ignored for DINOv2, and the experiment protocol records `dinov2_vits14` as the actual backbone. The public weights download on first initialization. This setup trains only a new 9-class linear head; it uses **external self-supervised pretraining**, not WM-811K's unlabeled pool. Optional `VIT_FINETUNE=True` unfreezes the ViT (start batch 4 and LR ~1e-5). See [TRANSFORMER.md](TRANSFORMER.md) for comparison limitations.
+
+## CPU-only experiment workflow
+
+No CUDA GPU is required to inspect WM-811K samples, plot results, run the local `pytest` suite, or verify one-step model training. Select `CPU_ONLY=True` in `main.ipynb`; set `EPOCHS=1`, `STEPS_PER_EPOCH=1` and `BATCH_SIZE=2–4`. For DINOv2's frozen probe, first initialization still downloads public pretrained weights. For SimCLR, use an unlabeled batch of at least 2. To perform meaningful repeated experiments on full WM-811K, use a GPU; see [MODELS.md](MODELS.md) for per-model recommended batches and setup.
