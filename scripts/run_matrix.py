@@ -32,6 +32,7 @@ def build_command(row, seed, args):
         "--label-fraction", str(row["label_fraction"]),
         "--unlabeled-source", row["u_source"], "--prior-mode", row["prior"],
         "--u-size", str(args.u_size), "--seed", str(seed),
+        "--data-seed", str(args.data_seed),
         "--epochs", str(args.epochs), "--steps-per-epoch", str(args.steps_per_epoch),
         "--batch-size", str(args.batch_size),
         "--unlabeled-batch-size", str(args.unlabeled_batch_size),
@@ -67,6 +68,8 @@ def main(argv=None):
     p.add_argument("--unlabeled-batch-size", type=int, default=64)
     p.add_argument("--u-size", type=int, default=4096)
     p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--data-seed", type=int, default=42,
+                   help="Hold labeled/unlabeled selection fixed when varying --seeds")
     p.add_argument("--workers", type=int, default=0)
     p.add_argument("--pretrained-backbone", default="")
     p.add_argument("--amp", action="store_true")
