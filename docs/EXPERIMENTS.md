@@ -1,4 +1,4 @@
-# Experiment matrix (recommended; don't run everything immediately)
+# Experiment matrix — five model families (recommended; don't run everything immediately)
 
 | Phase | Method | Labeled fraction | U source | Prior | Goal |
 |---|---|---:|---|---|---|
@@ -9,6 +9,8 @@
 | P4 | fixmatch | 10% | controlled | uniform / reversed | Prior mismatch |
 | P5 | selected method | 10% | real full | unknown | Case study; after P0–P4 |
 | P6 | **DINOv2-Small ViT** | 10% | **none** (external pretraining) | — | Frozen-pretrained Transformer + 9-class linear probe |
+
+All five families can execute with `--cpu` for small tests. **Formal WM-811K experiments are strongly recommended on GPU**, especially FixMatch, SimCLR and DINOv2. See [model matrix and hardware requirements](MODELS.md) for data/weight requirements, CLI commands, and CPU-only smoke tests.
 
 After initial signals are established, rerun selected comparisons with 3+ random seeds and equalized training compute; expand toward the paper-faithful DHCNN or an imbalance-aware SSL comparison only as resources allow. Results remain tied to chosen splits, image resolution, augmentation, and target U size; never compare numbers directly to published papers with different protocols.
 
