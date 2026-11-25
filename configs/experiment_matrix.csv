@@ -6,3 +6,4 @@ fixmatch_reversed,fixmatch,0.1,controlled,reversed,resnet18,42,planned
 dualhead_prototype,dualhead,0.1,controlled,matched,resnet10,42,planned
 simclr_pretrain,simclr-pretrain,0.1,real,matched,resnet18,42,planned
 simclr_finetune,simclr-finetune,0.1,controlled,matched,resnet18,42,planned
+dinov2_linear_10pct,dinov2,0.1,controlled,matched,dinov2_vits14,42,planned
