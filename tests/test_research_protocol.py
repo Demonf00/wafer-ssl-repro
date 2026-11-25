@@ -59,3 +59,39 @@ def test_training_refuses_to_overwrite_existing_directory(tmp_path):
     (output / "best.pt").write_bytes(b"existing checkpoint")
     with pytest.raises(FileExistsError, match="never overwritten"):
         run(SimpleNamespace(output=str(output), seed=42))
+
+
+def test_real_unlabeled_lot_filter_only_for_lot_disjoint_split(tmp_path):
+    import json
+
+    y = np.tile(np.arange(9), 10)
+    arrays = {
+        "y_l": y,
+        "x_l": np.zeros((90, 8, 8), dtype=np.uint8),
+        "lot_l": np.asarray([f"lot-{i // 9}" for i in range(90)]),
+        "x_u": np.zeros((20, 8, 8), dtype=np.uint8),
+        "lot_u": np.asarray(["lot-8"] * 5 + ["lot-0"] * 15),
+        "splits": {
+            "train": np.arange(72), "val": np.arange(72, 81),
+            "test": np.arange(81, 90),
+        },
+    }
+    args = SimpleNamespace(method="fixmatch", backbone="resnet18",
+                           batch_size=4, unlabeled_batch_size=4,
+                           workers=0, label_fraction=0.25, data_seed=42,
+                           seed=42, prior_mode="matched", u_size=0,
+                           unlabeled_source="real", data_dir=str(tmp_path))
+
+    (tmp_path / "metadata.json").write_text(
+        json.dumps({"split": "stratified"}), encoding="utf8"
+    )
+    _, protocol_random, _ = make_loaders(args, arrays)
+    assert protocol_random["real_unlabeled_size"] == 20
+    assert protocol_random["real_unlabeled_excluded_lot_overlap"] == 0
+
+    (tmp_path / "metadata.json").write_text(
+        json.dumps({"split": "lot"}), encoding="utf8"
+    )
+    _, protocol_lot, _ = make_loaders(args, arrays)
+    assert protocol_lot["real_unlabeled_size"] == 15
+    assert protocol_lot["real_unlabeled_excluded_lot_overlap"] == 5
