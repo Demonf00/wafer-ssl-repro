@@ -16,6 +16,7 @@ from sklearn.metrics import accuracy_score, balanced_accuracy_score, classificat
 from torch.utils.data import DataLoader
 from .data import load_prepared, labeled_budget, make_controlled_unlabeled, WaferDataset, write_protocol
 from .models import Supervised, DualHead, SimCLR
+from .transformer import DINOv2Small
 from .constants import CLASSES, N_CLASSES
 
 
@@ -73,10 +74,10 @@ def make_loaders(args, arrays):
     protocol={'seed':args.seed,'data_seed':data_seed,'label_fraction':args.label_fraction,'labeled_train_size':len(L),
               'train_split_size':len(splits['train']),'validation_size':len(splits['val']),
               'test_size':len(splits['test']),'method':args.method,'backbone':args.backbone,
-              'unlabeled_source':args.unlabeled_source,'split_mode':split_mode,
+              'unlabeled_source':('none' if args.method in ('supervised','simclr-finetune','dinov2') else args.unlabeled_source),'split_mode':split_mode,
               'prepared_image_size':metadata.get('image_size'),
               'preparation_seed':metadata.get('seed')}
-    if args.method!='supervised' and args.method!='simclr-finetune':
+    if args.method not in ('supervised','simclr-finetune','dinov2'):
         if args.unlabeled_source=='controlled':
             U,info=make_controlled_unlabeled(unused,y,L,args.prior_mode,args.u_size,data_seed)
             u_maps=arrays['x_l']
@@ -200,12 +201,20 @@ def run(args):
     write_protocol(out,protocol)
     if args.method=='dualhead': model=DualHead(args.backbone)
     elif args.method=='simclr-pretrain':model=SimCLR(args.backbone)
+    elif args.method=='dinov2': model=DINOv2Small(finetune=getattr(args,'vit_finetune',False))
     else: model=Supervised(args.backbone)
+    if args.method=='dinov2':
+        protocol.update({'backbone':'dinov2_vits14','external_pretraining':True,
+                         'transformer_mode':'finetune' if getattr(args,'vit_finetune',False) else 'linear-probe',
+                         'transformer_checkpoint':'timm/vit_small_patch14_dinov2.lvd142m',
+                         'transformer_input_size':224,
+                         'transformer_note':'Uses external SSL pretraining; never uses WM-811K unlabeled data.'})
+        write_protocol(out,protocol)
     if args.init_backbone:
         checkpoint=torch.load(args.init_backbone,map_location='cpu',weights_only=True)
         model.backbone.load_state_dict(checkpoint['backbone'],strict=True)
     model.to(device)
-    optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr,weight_decay=args.weight_decay)
+    optimizer=torch.optim.AdamW((p for p in model.parameters() if p.requires_grad),lr=args.lr,weight_decay=args.weight_decay)
     scaler=torch.amp.GradScaler('cuda',enabled=(args.amp and device.type=='cuda'))
     labels=arrays['y_l'][labeled_ids]
     counts=np.bincount(labels,minlength=N_CLASSES).astype(float)
@@ -232,7 +241,7 @@ def run(args):
         if score>best:
             best=score
             torch.save({'model':model.state_dict(),'backbone':model.backbone.state_dict(),
-                        'method':args.method,'backbone_name':args.backbone,
+                        'method':args.method,'backbone_name':protocol['backbone'],
                         'epoch':epoch+1,'classes':list(CLASSES)},out/'best.pt')
     (out/'history.json').write_text(json.dumps(history,indent=2),encoding='utf8')
     saved=torch.load(out/'best.pt',map_location='cpu',weights_only=True)
