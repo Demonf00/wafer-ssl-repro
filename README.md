@@ -4,169 +4,179 @@
 
 > **Status: research experiment and reporting pipeline.** Preliminary team runs exist; the complete standardized three-seed experiment suite has not yet been verified end-to-end. Dual-Head remains a **prototype**, not an exact published-paper reproduction.
 
-## Final report — team instructions (December 2026)
+## Final report — how to run (start here)
 
-**Start here for the final experiments and visualizations.** The teammate Colab notebook and the shared experiment/report pipeline are now merged into `main`. No one needs to write their own plotting notebook or manually calculate seed averages.
+**Workflow: pull main → train your own model at 10% and 100% → results saved automatically → generate figures → share a ZIP → combine everyone's results.**
 
-**Team target:** run the assigned model at 10% and 100% labeled training data with seeds **42, 123, 456**; prepare visualizations by Saturday, December 5; meeting Sunday, December 6 at 8 PM CST (9 PM EST). See [the shared experiment plan](https://docs.google.com/document/d/1pQV-6PankNfZD_F62Kz17fIRBhVA_bXlD2IDrPzF9Sg/edit?tab=t.0) and [detailed final-report workflow](docs/FINAL_REPORT.md).
+Deadline: Saturday, December 5, 2026. Meeting: Sunday, December 6, 8 PM CST (9 PM EST). [Shared plan](https://docs.google.com/document/d/1pQV-6PankNfZD_F62Kz17fIRBhVA_bXlD2IDrPzF9Sg/edit?tab=t.0).
 
-### 1. Sync and verify your environment
+### Step 1 — Everyone: update and check the dataset
 
-From the repository root, using your existing Python environment (keep the CUDA/CPU PyTorch build that already works):
+Run from the repository root in your existing Python environment.
 
 ```bash
 git switch main
 git pull --ff-only origin main
 python -m pip install -e ".[notebook,dev]"
 python scripts/check_dataset.py --data-dir data/processed
-python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
-python -m pytest -q tests/test_report_pipeline.py
 ```
 
-Use the same prepared WM-811K dataset, train/validation/test split, and data seed 42. If you need to prepare it, follow [dataset setup](docs/DATASET.md). Do not recreate a different split or use synthetic demo data for the report. Add `--cpu` to the training commands for CPU-only machines; add `--data-dir /path/to/processed` if your data lives elsewhere (e.g. Colab). GPU runs enable AMP by default.
+Use the same prepared WM-811K data and split as the team. See [dataset setup](docs/DATASET.md) if needed. Keep your working PyTorch installation.
 
-### 2. Run only your assigned model
+### Step 2 — Train ONLY your assigned model
 
-The runner defaults to **three seeds**, 30 epochs, 200 optimizer steps per epoch, data seed 42, batch size 32 (DINOv2: 16), unlabeled batch size 64. It writes to `runs/report/` and automatically skips identical completed commands. Remove `--execute` to preview the command list without training.
+Run the two commands under your name, one at a time. **Do not run all five models.** Each command runs seeds 42, 123 and 456 sequentially. Results are saved automatically.
 
-| Assignment from the group plan | 10% labeled experiment ID | 100% labeled experiment ID |
-|---|---|---|
-| A — Bao: Supervised ResNet-18 | `supervised_10pct` | `supervised_100pct` |
-| B — Susan: FixMatch | `fixmatch_10pct` | `fixmatch_100pct` |
-| C — Gao: Dual-Head prototype | `dualhead_10pct` | `dualhead_100pct` |
-| D — Fred: SimCLR | `simclr_10pct` | `simclr_100pct` |
-| E — DINOv2 (confirm owner with team) | `dinov2_10pct` | `dinov2_100pct` |
-
-**Do not launch all five models together.** Each teammate runs only their assigned model. Run the 10% and 100% experiments separately using the commands below. Each command runs one model at one label budget, with all three training seeds sequentially. For SimCLR only, the matching pretraining stage is automatically included and reused across budgets.
-
-#### A — Bao: Supervised ResNet-18
+#### A — Bao: ResNet-18
 
 ```bash
-# 10% labeled — seeds 42, 123, 456
+# 10% labeled
 python scripts/run_report_experiments.py --profile core --only supervised_10pct --execute
 
-# 100% labeled — seeds 42, 123, 456
+# 100% labeled
 python scripts/run_report_experiments.py --profile full --only supervised_100pct --execute
 ```
 
 #### B — Susan: FixMatch
 
 ```bash
-# 10% labeled — seeds 42, 123, 456
+# 10% labeled
 python scripts/run_report_experiments.py --profile core --only fixmatch_10pct --execute
 
-# 100% labeled — seeds 42, 123, 456
+# 100% labeled
 python scripts/run_report_experiments.py --profile full --only fixmatch_100pct --execute
 ```
 
-#### C — Gao: Dual-Head prototype
+#### C — Gao: Dual-Head
 
 ```bash
-# 10% labeled — seeds 42, 123, 456
+# 10% labeled
 python scripts/run_report_experiments.py --profile core --only dualhead_10pct --execute
 
-# 100% labeled — seeds 42, 123, 456
+# 100% labeled
 python scripts/run_report_experiments.py --profile full --only dualhead_100pct --execute
 ```
 
 #### D — Fred: SimCLR
 
 ```bash
-# 10% labeled — seeds 42, 123, 456
+# 10% labeled
 python scripts/run_report_experiments.py --profile core --only simclr_10pct --execute
 
-# 100% labeled — seeds 42, 123, 456
+# 100% labeled
 python scripts/run_report_experiments.py --profile full --only simclr_100pct --execute
 ```
 
 #### E — DINOv2 (owner TBD)
 
 ```bash
-# 10% labeled — seeds 42, 123, 456
+# 10% labeled
 python scripts/run_report_experiments.py --profile core --only dinov2_10pct --execute
 
-# 100% labeled — seeds 42, 123, 456
+# 100% labeled
 python scripts/run_report_experiments.py --profile full --only dinov2_100pct --execute
 ```
 
-To distribute GPU work, add `--seeds 42`, `--seeds 123`, or `--seeds 456` and coordinate ownership so no seed is duplicated. If you encounter VRAM problems, coordinate before changing batch size and keep a separate output root for changed configurations.
+SimCLR automatically runs and reuses matching pretraining checkpoints. Defaults: 30 epochs, 200 steps per epoch, data seed 42; GPU AMP enabled. Add `--cpu` for CPU-only training, `--data-dir /path/to/processed` for a custom dataset path, or `--seeds 42` if assigned only one seed.
 
-**100% labeled data definition:** all labeled TRAIN samples are eligible; validation and test are unchanged. The default fixed-step schedule controls optimizer steps, but does not visit every training sample each epoch. Add `--full-pass` for complete 100% labeled traversal per epoch; agree on this choice before running and do not mix schedules within a result group. At 100%, FixMatch and Dual-Head use real unlabeled data (4,096 examples), because no hidden-label train pool remains. SimCLR pretrains on 50,000 real U examples per seed. Thus 100% results are not a pure label-budget-only comparison against controlled-U 10% results.
+**100% labeled means all labeled TRAIN examples are available, not validation/test data.** The default keeps the 200-step budget; if the team agrees to visit every labeled example each epoch, add `--full-pass` to the 100% commands only (much more compute). Do not mix schedules or change batch sizes without coordinating. At 100%, FixMatch/Dual-Head use real unlabeled data, not the controlled hidden-label pool used at 10%. SimCLR pretrains on 50,000 real unlabeled examples.
 
-### 3. Research-specific experiments
+### Step 3 — Susan and Gao only: prior-shift experiments
 
-Prior shift is central to the research question. Owners of Models B and C should also run the matched/uniform/reversed comparisons at 10% labeled:
+The 10% runs above are the matched baseline. Run these separately after the baseline.
 
 ```bash
-# B — FixMatch prior shift
+# Susan — FixMatch
 python scripts/run_report_experiments.py --profile shift --only fixmatch_uniform_10pct --execute
 python scripts/run_report_experiments.py --profile shift --only fixmatch_reversed_10pct --execute
 
-# C — Dual-Head prior shift
+# Gao — Dual-Head
 python scripts/run_report_experiments.py --profile shift --only dualhead_uniform_10pct --execute
 python scripts/run_report_experiments.py --profile shift --only dualhead_reversed_10pct --execute
 ```
 
-The matched runs are the 10% commands in step 2; do not rerun them if already completed. Inspect `duplicate_fraction` for uniform/reversed U; rare-class oversampling can confound prior-shift conclusions. Do not adjust the model based on test scores. Optional experiments: `--profile scarcity` (1%, 5%, 10%, 25% supervised/FixMatch) and `--profile resampling` (supervised labeled-only balancing). These are secondary to the agreed final-report requirements.
+Check `duplicate_fraction` before interpreting prior-shift results. Optional scarcity/resampling experiments are in [the detailed guide](docs/FINAL_REPORT.md); prioritize Steps 1–6.
 
-### 4. Generate figures and share the original results
+### Step 4 — Results are saved automatically
 
-**No retraining is needed to visualize existing completed runs.** The report CLI reads JSON files directly from folders or ZIP archives. Generate figures for your own runs:
-
-```bash
-python scripts/report_figures.py --runs runs/report --data-dir data/processed --output reports/my_model
-```
-
-To process a teammate's existing ZIP without the dataset:
-
-```bash
-python scripts/report_figures.py --runs results_bundle.zip --output reports/teammate
-```
-
-Each team member should share a ZIP of their completed run folders, preserving the original folder names and these files:
+There is no manual save step. Example folder structure (FixMatch):
 
 ```text
-runs/report/<experiment>-seed42/
-  protocol.json
-  history.json
-  test_metrics.json    # not produced for SimCLR pretraining
-  command.json         # for new runner-generated experiments
-  best.pt              # retain separately if ZIP is too large
+runs/report/
+  fixmatch_10pct-seed42/
+    protocol.json
+    history.json
+    test_metrics.json
+    command.json
+    best.pt
+  fixmatch_10pct-seed123/
+  fixmatch_10pct-seed456/
+  fixmatch_100pct-seed42/
+  fixmatch_100pct-seed123/
+  fixmatch_100pct-seed456/
 ```
 
-Include all three seeds, including SimCLR pretraining histories/protocols and checkpoints. Share the JSON ZIP via the team's shared storage/chat, not Git. Keep checkpoints for feature analysis; JSON-only archives are sufficient for most figures. Include device, code commit, data preparation and any deviation from the agreed configuration. New runs record this automatically; legacy results may need a note.
+Check that all assigned seeds completed. SimCLR pretraining has no test_metrics.json. Identical completed runner commands are skipped when rerun; move interrupted run folders aside before retrying (no checkpoint resume).
 
-The report owner can generate cross-model figures from all teammate bundles in one command (use actual filenames, and avoid passing duplicate runs):
+### Step 5 — Everyone: generate your figures
+
+After training, run:
 
 ```bash
-python scripts/report_figures.py --runs model_A.zip model_B.zip model_C.zip model_D.zip model_E.zip --data-dir data/processed --output reports/final
+python scripts/report_figures.py --runs runs/report --output reports/my_model
 ```
 
-Use a new output directory for each report generation. Old and new protocols are separated to avoid silently pooling incomparable experiments; see the generated `README.txt` for missing seeds and comparability warnings.
+This reads all runs in that folder, so keep only your own assigned runs there or pass your specific run directories after `--runs`. No GPU or retraining is needed for JSON-based figures.
 
-### 5. Report deliverables
+Your output folder `reports/my_model/` contains training curves, normalized confusion matrices, per-class precision/recall/F1, seed averages and standard deviations, raw CSVs and additional plots when data are available. Figures are 300 DPI PNG + PDF.
 
-| Deliverable | Generated output |
+To regenerate figures from an existing result ZIP (without training):
+
+```bash
+python scripts/report_figures.py --runs results_bundle.zip --output reports/existing_results
+```
+
+Choose a new output folder each time you regenerate a report.
+
+### Step 6 — Everyone: share your results
+
+ZIP your completed run folders from `runs/report/` (preserve the folder names). Share the ZIP in the group chat/shared drive, not Git. Include `protocol.json`, `history.json`, `test_metrics.json` where applicable, and `command.json` for new runner outputs. Keep `best.pt` separately if too large; Supervised and SimCLR pretraining checkpoints are needed for t-SNE. Also share your generated figures if useful.
+
+| Member | Results to share |
 |---|---|
-| Dataset examples, class counts, split protocol | `dataset_*` |
-| Main model comparison, seed means and sample SD | `headline_*`, `summary.csv` |
-| Precision, recall, F1 by class | `per_class_*`, `class_heatmap_*` |
-| Row-normalized confusion matrices | `confusion_matrix_*`, count/normalized CSVs |
-| Training and validation curves | `training_curves_*`, `learning_comparison_*` |
-| Prior-shift F1, retention, duplication | `prior_shift_sensitivity.*`, `prior_shift_paired.csv` |
-| Label-budget sweep and compute comparison | `label_budget_*`, `compute_vs_accuracy.*` (when data available) |
-| Pseudo-label diagnostics | `pseudo_label_diagnostics*` (new controlled-U runs) |
-| Paired seed differences, protocol and raw metrics | `paired_differences.csv`, `protocols.json`, `runs.csv`, `history.csv` |
+| Bao | ResNet-18 10% + 100% |
+| Susan | FixMatch 10% + 100% + Uniform + Reversed |
+| Gao | Dual-Head 10% + 100% + Uniform + Reversed |
+| Fred | SimCLR pretraining + 10% + 100% |
+| DINOv2 owner | DINOv2 10% + 100% |
 
-Figures are saved as **300 DPI PNG and vector PDF**. For t-SNE and the optional frozen linear probe (requires real checkpoints and prepared data):
+Use the filenames `model_A.zip`, `model_B.zip`, `model_C.zip`, `model_D.zip`, `model_E.zip` if possible. Include all three seeds for each assigned condition.
+
+### Step 7 — Report owner only: combine everyone's results
+
+Put the five ZIPs in `team_results/` under the repository root. No extraction is required.
+
+```bash
+python scripts/report_figures.py --runs team_results/model_A.zip team_results/model_B.zip team_results/model_C.zip team_results/model_D.zip team_results/model_E.zip --data-dir data/processed --output reports/final
+```
+
+Use actual ZIP names if different; do not include duplicate runs. This generates cross-model comparisons, dataset overview, prior-shift plots, learning curves, per-class metrics, summary tables and paired statistics. See `reports/final/summary.csv`, `per_class_summary.csv`, `runs.csv`, and `README.txt` for completeness and comparability warnings. Legacy runs and different configurations are separated rather than silently pooled.
+
+For Fig. 10 (t-SNE and optional linear probe), obtain the seed-42 supervised and SimCLR **pretraining** checkpoints with their adjacent protocol.json files, place them at the paths below (or substitute their actual paths), and run:
 
 ```bash
 python scripts/representation.py --supervised runs/report/supervised_10pct-seed42/best.pt --simclr runs/report/simclr_pretrain-seed42/best.pt --output reports/representation --probe
 ```
 
-Report macro-F1, macro precision/recall, balanced accuracy, per-class metrics, rare-class performance and accuracy as **mean ± sample SD** across seeds. Rare classes are defined as Near-full, Donut and Random; defect-only metrics exclude `none`. Original-paper evaluation metrics are summarized in [FINAL_REPORT.md](docs/FINAL_REPORT.md#3-original-paper-metrics-versus-common-wm-811k-metrics). Dual-Head is a prototype, DINOv2 uses external pretraining, and the three seeds reuse a test set. Treat legacy results as exploratory unless protocol identity is established.
+### Final checklist
 
-**Validation status:** the report-generation regression tests and Python compilation passed in [GitHub Actions](https://github.com/Demonf00/wafer-ssl-repro/actions/runs/47225659841). Full WM-811K GPU training, all model paths and checkpoint-based analysis still require local verification. Do not substitute demo results for research results.
+- [ ] Run your assigned model: 10% and 100%, three seeds each.
+- [ ] FixMatch/Dual-Head only: Uniform and Reversed, three seeds each.
+- [ ] Generate your own figures and check results.
+- [ ] Send your result ZIP and retain checkpoints.
+- [ ] Report owner: combine all ZIPs and generate final figures/tables.
+
+**Reporting:** use macro-F1, precision, recall and balanced accuracy, with mean ± sample SD over seeds; accuracy is secondary. Dual-Head is a prototype; DINOv2 uses external pretraining. See [FINAL_REPORT.md](docs/FINAL_REPORT.md) for original-paper metrics, optional experiments, output file details and caveats. [Report-generation CI](https://github.com/Demonf00/wafer-ssl-repro/actions/runs/47225659841) passed; full real-data training and checkpoint analysis still require local verification.
 
 ---
 
