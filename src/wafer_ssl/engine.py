@@ -245,6 +245,12 @@ def run(args):
         model.backbone.load_state_dict(checkpoint['backbone'],strict=True)
         protocol['init_checkpoint_epoch'] = checkpoint.get('epoch')
         protocol['init_checkpoint_sha256'] = hashlib.sha256(Path(args.init_backbone).read_bytes()).hexdigest()
+        pretrain_protocol = Path(args.init_backbone).parent / 'protocol.json'
+        if pretrain_protocol.exists():
+            pre = json.loads(pretrain_protocol.read_text(encoding='utf8'))
+            if pre.get('method') == 'simclr-pretrain' and pre.get('completed'):
+                protocol['pretraining_elapsed_seconds'] = pre.get('elapsed_seconds')
+                protocol['pretraining_protocol'] = pre
     model.to(device)
     # Do not leave a nonempty, un-rerunnable directory when a first-time
     # pretrained weight download or model initialization fails.
