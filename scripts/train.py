@@ -27,6 +27,7 @@ def parser():
     p.add_argument('--workers',type=int,default=0,help='Zero is safest on Windows')
     p.add_argument('--amp',action='store_true',help='Use CUDA mixed precision')
     p.add_argument('--cpu',action='store_true')
+    p.add_argument('--pseudo-diagnostics',action='store_true',help='Log controlled-U hidden-label accuracy for analysis only; never used for training')
     p.add_argument('--balanced-sampling',action='store_true',help='Optional labeled-only inverse-frequency sampling with replacement; not the default protocol')
     p.add_argument('--vit-finetune',action='store_true',help='DINOv2 only: unfreeze pretrained ViT (use batch 4-8 and a low LR); default is frozen linear probe')
     return p

@@ -121,8 +121,9 @@ class WaferDataset(Dataset):
             return to_tensor(augment_map(a, rng)), int(self.labels[idx])
         if self.kind == 'eval':
             return to_tensor(a), int(self.labels[idx])
-        if self.kind == 'unlabeled':
-            return to_tensor(augment_map(a, rng)), to_tensor(augment_map(a, rng, strong=True))
+        if self.kind in ('unlabeled', 'unlabeled_diagnostic'):
+            views = (to_tensor(augment_map(a, rng)), to_tensor(augment_map(a, rng, strong=True)))
+            return (*views, int(self.labels[idx])) if self.kind == 'unlabeled_diagnostic' else views
         if self.kind == 'simclr':
             return to_tensor(augment_map(a, rng, strong=True)), to_tensor(augment_map(a, rng, strong=True))
         raise ValueError(self.kind)

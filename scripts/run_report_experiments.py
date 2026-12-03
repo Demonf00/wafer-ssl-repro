@@ -63,6 +63,8 @@ def command(row, seed, a):
         cmd += ["--init-backbone", str(a.output_root/(row["init"]+f"-seed{seed}")/"best.pt")]
     if row.get("balanced"):
         cmd += ["--balanced-sampling"]
+    if row["method"] in ("fixmatch","dualhead") and row["source"] == "controlled":
+        cmd += ["--pseudo-diagnostics"]
     if a.cpu:
         cmd += ["--cpu"]
     else:

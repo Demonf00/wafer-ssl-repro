@@ -131,7 +131,11 @@ def make_loaders(args, arrays):
         if len(U)<2: raise ValueError('Need at least 2 unlabeled samples')
         protocol['unlabeled_ids_hash'] = digest(U)
         kind='simclr' if args.method=='simclr-pretrain' else 'unlabeled'
-        ds_u=WaferDataset(u_maps,U,None,kind)
+        diagnostic = bool(getattr(args,'pseudo_diagnostics',False) and args.unlabeled_source=='controlled' and kind=='unlabeled')
+        if diagnostic:
+            kind='unlabeled_diagnostic'
+        ds_u=WaferDataset(u_maps,U,y if diagnostic else None,kind)
+        protocol['pseudo_diagnostics'] = diagnostic
         loaders['unlabeled']=loader(ds_u,args.unlabeled_batch_size,True,drop_last=True)
         if not len(loaders['unlabeled']):
             raise ValueError('Unlabeled pool smaller than unlabeled batch size; decrease --unlabeled-batch-size')
@@ -140,6 +144,7 @@ def make_loaders(args, arrays):
 
 def train_one_epoch(model, optimizer, labeled_loader, unlabeled_loader, args,device,scaler,class_weights):
     model.train(); loss_total=0.; seen=0;accepted=0.; steps=0; u_seen=0
+    diag_seen=np.zeros(N_CLASSES,dtype=np.int64); diag_accepted=diag_seen.copy(); diag_correct=diag_seen.copy()
     li=iter(labeled_loader);ui=iter(unlabeled_loader) if unlabeled_loader else None
     total_steps=args.steps_per_epoch if args.steps_per_epoch>0 else len(labeled_loader)
     for _ in range(total_steps):
@@ -162,7 +167,7 @@ def train_one_epoch(model, optimizer, labeled_loader, unlabeled_loader, args,dev
                 supervised_loss=F.cross_entropy(model(x),y)
             loss=supervised_loss
             if batch_u is not None:
-                weak,strong=(v.to(device) for v in batch_u)
+                weak,strong=(v.to(device) for v in batch_u[:2])
                 u_seen += len(weak)
                 with torch.no_grad():
                     if args.method=='dualhead':
@@ -183,10 +188,20 @@ def train_one_epoch(model, optimizer, labeled_loader, unlabeled_loader, args,dev
                 unsup=(per*selected.float()).mean()
                 loss=loss+args.lambda_u*unsup
                 accepted+=float(selected.float().mean().item())
+                # Hidden U truth is used ONLY after selection/loss computation for offline diagnostics.
+                if len(batch_u)==3:
+                    truth=batch_u[2].cpu().numpy(); mask=selected.detach().cpu().numpy()
+                    correct=(targets.detach().cpu().numpy()==truth)&mask
+                    diag_seen += np.bincount(truth,minlength=N_CLASSES)
+                    diag_accepted += np.bincount(truth[mask],minlength=N_CLASSES)
+                    diag_correct += np.bincount(truth[correct],minlength=N_CLASSES)
         scaler.scale(loss).backward();scaler.step(optimizer);scaler.update()
         loss_total+=float(loss.detach());seen+=len(x);steps+=1
-    return {'loss':loss_total/max(steps,1),'pseudo_label_acceptance':accepted/max(steps,1),
+    result={'loss':loss_total/max(steps,1),'pseudo_label_acceptance':accepted/max(steps,1),
             'steps':steps,'labeled_samples_processed':seen,'unlabeled_samples_processed':u_seen}
+    if diag_seen.sum():
+        result['pseudo_diagnostics']={'seen':diag_seen.tolist(),'accepted':diag_accepted.tolist(),'correct':diag_correct.tolist()}
+    return result
 
 
 def simclr_epoch(model, optimizer,loader,args,device,scaler):

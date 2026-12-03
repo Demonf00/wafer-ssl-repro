@@ -64,6 +64,9 @@ def protocol_keys(p):
     # Paths and model RNG seed are deliberately excluded; data RNG is retained.
     cfg={k:v for k,v in cfg.items() if k not in ("seed","output","data_dir","init_backbone","workers")} if cfg else None
     prior=p.get("controlled_prior") or {}
+    pre=p.get("pretraining_protocol") or {}
+    pre_cfg=pre.get("run_config") or {}
+    pre_cfg={k:v for k,v in pre_cfg.items() if k not in ("seed","output","data_dir","init_backbone","workers")}
     group={**cohort,"labeled_ids_hash":p.get("labeled_ids_hash"),"label_fraction":p.get("label_fraction"),
            "method":p.get("method"),"backbone":p.get("backbone"),"transformer_mode":p.get("transformer_mode"),
            "unlabeled_source":p.get("unlabeled_source"),"prior":prior.get("mode"),
@@ -71,7 +74,7 @@ def protocol_keys(p):
            "unlabeled_ids_hash":p.get("unlabeled_ids_hash"),"device":p.get("device"),
            "hardware":p.get("hardware"),"balanced_sampling":p.get("balanced_sampling",False),
            "amp_enabled":p.get("amp_enabled"),"config":cfg,"git_commit":p.get("git_commit"),
-           "git_dirty":p.get("git_dirty")}
+           "git_dirty":p.get("git_dirty"),"pretraining_config":pre_cfg,"pretraining_u_hash":pre.get("unlabeled_ids_hash"),"pretraining_commit":pre.get("git_commit")}
     comparison=stable_id({**cohort,"fraction":p.get("label_fraction"),"labeled_ids_hash":p.get("labeled_ids_hash")})
     # The same prior-shift series must differ only in the U prior/realization.
     series=dict(group)
@@ -79,7 +82,12 @@ def protocol_keys(p):
         series.pop(k,None)
     if series["config"]:
         series["config"]={k:v for k,v in series["config"].items() if k!="prior_mode"}
-    return stable_id(group),stable_id(cohort),comparison,stable_id(series)
+    budget=dict(group)
+    for k in ("label_fraction","labeled_ids_hash","unlabeled_ids_hash"):
+        budget.pop(k,None)
+    if budget["config"]:
+        budget["config"]={k:v for k,v in budget["config"].items() if k!="label_fraction"}
+    return stable_id(group),stable_id(cohort),comparison,stable_id(series),stable_id(budget)
 
 
 def collect(sources):
@@ -99,7 +107,7 @@ def collect(sources):
             continue
         if pretrain and not p.get("completed"):
             warnings.append(f"Legacy pretraining completeness cannot be verified: {path}")
-        gid,cohort,comparison,series=protocol_keys(p)
+        gid,cohort,comparison,series,budget=protocol_keys(p)
         seed=int(p["seed"])
         if (gid,seed) in seen:
             raise ValueError(f"Duplicate seed in identical protocol group: {path}; remove duplicate input.")
@@ -113,7 +121,7 @@ def collect(sources):
         if p.get("balanced_sampling"):
             label+=" / balanced"
         label+=f' / {p.get("device","unknown")} [{gid[:6]}]'
-        row={"group":gid,"label":label,"cohort":cohort,"comparison":comparison,"prior_series":series,
+        row={"group":gid,"label":label,"cohort":cohort,"comparison":comparison,"prior_series":series,"budget_series":budget,
              "run":path,"seed":seed,"method":p["method"],"backbone":p["backbone"],
              "label_fraction":p["label_fraction"],"data_seed":p.get("data_seed"),
              "unlabeled_source":p["unlabeled_source"],"prior":prior.get("mode","n/a"),
@@ -140,7 +148,8 @@ def collect(sources):
         for e in h:
             histories.append({"group":gid,"label":label,"seed":seed,"epoch":e["epoch"],
                               **{"train."+k:v for k,v in e["train"].items() if isinstance(v,(int,float))},
-                              **{"val."+k:v for k,v in e["val"].items() if isinstance(v,(int,float))}})
+                              **{"val."+k:v for k,v in e["val"].items() if isinstance(v,(int,float))},
+                              **{f"pseudo.{key}.{cls}":values[i] for key,values in e["train"].get("pseudo_diagnostics",{}).items() for i,cls in enumerate(CLASSES)}})
         if m:
             cm=np.asarray(m["confusion_matrix"],dtype=np.int64)
             if cm.shape!=(9,9) or (cm<0).any() or cm.sum()!=p["test_size"]:
@@ -332,11 +341,11 @@ def budget_plot(frame,out):
         if c.label_fraction.nunique()<2:continue
         fig,ax=plt.subplots(figsize=(7,4.5))
         # Don't join controlled and real U into one curve; avoid mixing distinct hardware/config groups.
-        for (method,source,device),sub in c.groupby(["method","unlabeled_source","device"],dropna=False):
+        for (method,source,device,series),sub in c.groupby(["method","unlabeled_source","device","budget_series"],dropna=False):
             if sub.groupby("label_fraction").group.nunique().max()>1:continue
             a=sub.groupby("label_fraction").macro_f1.agg(["mean","std"])
             ax.errorbar(a.index*100,a["mean"],yerr=a["std"].fillna(0),marker="o",capsize=3,
-                        label=f"{method} / {source} / {device}")
+                        label=f"{method} / {source} / {device} [{series[:6]}]")
         ax.set(xlabel="Labeled training budget (%)",ylabel="Test macro-F1")
         if ax.lines:ax.legend(fontsize=8)
         save(fig,out,"label_budget_"+cohort)
@@ -389,6 +398,33 @@ def paired_comparisons(f,out):
     pd.DataFrame(rows).to_csv(out/"paired_differences.csv",index=False)
 
 
+def pseudo_figures(h,out):
+    records=[]
+    for _,row in h.iterrows():
+        for cls in CLASSES:
+            vals=[row.get(f"pseudo.{key}.{cls}",np.nan) for key in ("seen","accepted","correct")]
+            if not all(pd.notna(v) for v in vals):continue
+            seen,accepted,correct=vals
+            records.append(dict(group=row.group,seed=row.seed,epoch=row.epoch,**{"class":cls},
+                                seen=seen,accepted=accepted,correct=correct,
+                                acceptance=accepted/seen if seen else np.nan,
+                                accepted_accuracy=correct/accepted if accepted else np.nan))
+    if not records:return
+    f=pd.DataFrame(records)
+    f.to_csv(out/"pseudo_label_diagnostics.csv",index=False)
+    for gid,g in f.groupby("group"):
+        fig,axes=plt.subplots(1,2,figsize=(12,4.5))
+        for cls,c in g.groupby("class"):
+            for ax,key in zip(axes,("acceptance","accepted_accuracy")):
+                a=c.groupby("epoch")[key].mean()
+                ax.plot(a.index,a,label=cls)
+                ax.set(xlabel="Epoch",ylim=(0,1.02),title=key.replace("_"," "))
+        axes[1].legend(fontsize=7,ncol=2)
+        fig.suptitle("Controlled U diagnostics by true class; seed mean; missing denominators omitted")
+        fig.tight_layout()
+        save(fig,out,"pseudo_label_diagnostics_"+gid)
+
+
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--runs",nargs="+",default=["runs"],help="Run folders or ZIP archives; avoid overlapping inputs.")
@@ -424,6 +460,7 @@ def main(argv=None):
         headline(g,c,out,comparison)
         mean_curve(g,h,out,comparison)
     prior_shift(valid,out)
+    pseudo_figures(h,out)
     budget_plot(valid,out)
     paired_comparisons(valid,out)
     cost=valid.dropna(subset=["total_elapsed_seconds"])
