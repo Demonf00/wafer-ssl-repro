@@ -13,7 +13,11 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, classification_report, f1_score, confusion_matrix
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
+import hashlib
+import platform
+import subprocess
+import time
 from .data import load_prepared, labeled_budget, make_controlled_unlabeled, WaferDataset, write_protocol
 from .models import Supervised, DualHead, SimCLR
 from .transformer import DINOv2Small
@@ -63,7 +67,16 @@ def make_loaders(args, arrays):
     def loader(ds,batch,shuffle=False,drop_last=False):
         return DataLoader(ds,batch_size=batch,shuffle=shuffle,num_workers=args.workers,
                           pin_memory=torch.cuda.is_available(),drop_last=drop_last)
-    loaders={'train':loader(ds_l,args.batch_size,True),
+    balanced = getattr(args, 'balanced_sampling', False)
+    if balanced:
+        counts = np.bincount(y[L], minlength=N_CLASSES)
+        weights = 1.0 / np.maximum(counts[y[L]], 1)
+        sampler = WeightedRandomSampler(torch.as_tensor(weights, dtype=torch.double), len(L), replacement=True)
+        train_loader = DataLoader(ds_l, batch_size=args.batch_size, sampler=sampler,
+                                  num_workers=args.workers, pin_memory=torch.cuda.is_available())
+    else:
+        train_loader = loader(ds_l,args.batch_size,True)
+    loaders={'train':train_loader,
              'val':loader(ds_val,args.batch_size),
              'test':loader(ds_test,args.batch_size)}
     # Wafer-level stratified splits are not lot-disjoint. Only apply lot
@@ -77,6 +90,13 @@ def make_loaders(args, arrays):
               'unlabeled_source':('none' if args.method in ('supervised','simclr-finetune','dinov2') else args.unlabeled_source),'split_mode':split_mode,
               'prepared_image_size':metadata.get('image_size'),
               'preparation_seed':metadata.get('seed')}
+    def digest(values):
+        return hashlib.sha256(np.asarray(values, dtype='<i8').tobytes()).hexdigest()
+    protocol.update({'split_hashes': {key: digest(splits[key]) for key in ('train','val','test')},
+                     'label_hash': digest(y), 'labeled_ids_hash': digest(L),
+                     'train_class_counts': np.bincount(y[splits['train']], minlength=N_CLASSES).tolist(),
+                     'labeled_class_counts': np.bincount(y[L], minlength=N_CLASSES).tolist(),
+                     'balanced_sampling': balanced})
     if args.method not in ('supervised','simclr-finetune','dinov2'):
         if args.unlabeled_source=='controlled':
             U,info=make_controlled_unlabeled(unused,y,L,args.prior_mode,args.u_size,data_seed)
@@ -109,6 +129,7 @@ def make_loaders(args, arrays):
             protocol['real_unlabeled_eligible']=eligible
             protocol['real_unlabeled_excluded_lot_overlap']=before_filter-eligible
         if len(U)<2: raise ValueError('Need at least 2 unlabeled samples')
+        protocol['unlabeled_ids_hash'] = digest(U)
         kind='simclr' if args.method=='simclr-pretrain' else 'unlabeled'
         ds_u=WaferDataset(u_maps,U,None,kind)
         loaders['unlabeled']=loader(ds_u,args.unlabeled_batch_size,True,drop_last=True)
@@ -118,7 +139,7 @@ def make_loaders(args, arrays):
 
 
 def train_one_epoch(model, optimizer, labeled_loader, unlabeled_loader, args,device,scaler,class_weights):
-    model.train(); loss_total=0.; seen=0;accepted=0.; steps=0
+    model.train(); loss_total=0.; seen=0;accepted=0.; steps=0; u_seen=0
     li=iter(labeled_loader);ui=iter(unlabeled_loader) if unlabeled_loader else None
     total_steps=args.steps_per_epoch if args.steps_per_epoch>0 else len(labeled_loader)
     for _ in range(total_steps):
@@ -142,6 +163,7 @@ def train_one_epoch(model, optimizer, labeled_loader, unlabeled_loader, args,dev
             loss=supervised_loss
             if batch_u is not None:
                 weak,strong=(v.to(device) for v in batch_u)
+                u_seen += len(weak)
                 with torch.no_grad():
                     if args.method=='dualhead':
                         a,b=model.forward_heads(weak)
@@ -164,27 +186,28 @@ def train_one_epoch(model, optimizer, labeled_loader, unlabeled_loader, args,dev
         scaler.scale(loss).backward();scaler.step(optimizer);scaler.update()
         loss_total+=float(loss.detach());seen+=len(x);steps+=1
     return {'loss':loss_total/max(steps,1),'pseudo_label_acceptance':accepted/max(steps,1),
-            'steps':steps,'labeled_samples_processed':seen}
+            'steps':steps,'labeled_samples_processed':seen,'unlabeled_samples_processed':u_seen}
 
 
 def simclr_epoch(model, optimizer,loader,args,device,scaler):
-    model.train();it=iter(loader);losses=[]
+    model.train();it=iter(loader);losses=[]; seen=0
     total_steps=args.steps_per_epoch if args.steps_per_epoch>0 else len(loader)
     for _ in range(total_steps):
         try: x1,x2=next(it)
         except StopIteration:
             it=iter(loader);x1,x2=next(it)
-        x1=x1.to(device);x2=x2.to(device)
+        x1=x1.to(device);x2=x2.to(device); seen += len(x1)
         optimizer.zero_grad(set_to_none=True)
         amp=torch.autocast(device_type='cuda',dtype=torch.float16) if args.amp and device.type=='cuda' else nullcontext()
         with amp:
             loss=nt_xent(model(x1),model(x2),args.temperature)
         scaler.scale(loss).backward();scaler.step(optimizer);scaler.update()
         losses.append(float(loss.detach()))
-    return {'contrastive_loss':float(np.mean(losses)),'steps':len(losses)}
+    return {'contrastive_loss':float(np.mean(losses)),'steps':len(losses),'unlabeled_samples_processed':seen}
 
 
 def run(args):
+    started = time.perf_counter()
     setup_seed(args.seed)
     out=Path(args.output)
     if out.exists() and any(out.iterdir()):
@@ -198,6 +221,15 @@ def run(args):
     device=torch.device('cuda' if torch.cuda.is_available() and not args.cpu else 'cpu')
     protocol.update({'device':str(device),'classes':list(CLASSES),
                      'disclaimer':'The dualhead option is a prototype, not a paper-faithful reproduction.'})
+    try:
+        commit = subprocess.check_output(['git','rev-parse','HEAD'], text=True, stderr=subprocess.DEVNULL).strip()
+        dirty = bool(subprocess.check_output(['git','status','--porcelain','--untracked-files=no'], text=True).strip())
+    except (OSError, subprocess.SubprocessError):
+        commit, dirty = None, None
+    protocol.update({'run_config': dict(vars(args)), 'git_commit': commit, 'git_dirty': dirty,
+                     'torch_version': str(torch.__version__), 'python_version': platform.python_version(),
+                     'hardware': torch.cuda.get_device_name(device) if device.type == 'cuda' else (platform.processor() or platform.machine()),
+                     'amp_enabled': bool(args.amp and device.type == 'cuda')})
     if args.method=='dualhead': model=DualHead(args.backbone)
     elif args.method=='simclr-pretrain':model=SimCLR(args.backbone)
     elif args.method=='dinov2': model=DINOv2Small(finetune=getattr(args,'vit_finetune',False))
@@ -211,6 +243,8 @@ def run(args):
     if args.init_backbone:
         checkpoint=torch.load(args.init_backbone,map_location='cpu',weights_only=True)
         model.backbone.load_state_dict(checkpoint['backbone'],strict=True)
+        protocol['init_checkpoint_epoch'] = checkpoint.get('epoch')
+        protocol['init_checkpoint_sha256'] = hashlib.sha256(Path(args.init_backbone).read_bytes()).hexdigest()
     model.to(device)
     # Do not leave a nonempty, un-rerunnable directory when a first-time
     # pretrained weight download or model initialization fails.
@@ -224,6 +258,7 @@ def run(args):
     class_weights=torch.as_tensor(weights,device=device,dtype=torch.float32)
     best=float('-inf'); history=[]
     for epoch in range(args.epochs):
+        epoch_start = time.perf_counter()
         if args.method=='simclr-pretrain':
             tr=simclr_epoch(model,optimizer,loaders['unlabeled'],args,device,scaler)
             score=-tr['contrastive_loss']
@@ -233,6 +268,7 @@ def run(args):
                                device,scaler,class_weights)
             val=evaluation(model,loaders['val'],device)
             score=val['macro_f1']
+        tr['epoch_seconds'] = time.perf_counter() - epoch_start
         history.append({'epoch':epoch+1,'train':tr,'val':{
             k:v for k,v in val.items() if k not in ('report','confusion_matrix')}})
         # Persist each completed epoch so interrupted GPU runs retain useful
@@ -253,3 +289,6 @@ def run(args):
         print(f'BEST val macro-F1={best:.4f}; test macro-F1={test["macro_f1"]:.4f}; '
               f'test accuracy={test["accuracy"]:.4f}')
     else: print('Saved self-supervised encoder to',out/'best.pt')
+    protocol.update({'elapsed_seconds': time.perf_counter()-started, 'best_epoch': saved['epoch'],
+                     'epochs_completed': len(history), 'completed': True})
+    write_protocol(out, protocol)
