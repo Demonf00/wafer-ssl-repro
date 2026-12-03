@@ -25,3 +25,6 @@ __pycache__/
 
 # Generated plots and analysis artifacts
 reports/
+
+# Local generated report artifacts
+reports/

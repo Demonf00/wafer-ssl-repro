@@ -302,3 +302,8 @@ Code in this repository is MIT-licensed. External repositories and the WM-811K d
 The default data sampling seed is fixed at `--data-seed 42`, independent of training `--seed`, so multiple runs with different model seeds retain the **same labeled/unlabeled examples**. Earlier experiments may differ; compare their `protocol.json` carefully.
 
 Under `--split stratified`, real unlabeled examples are *not* filtered by production lot (wafer-level evaluation does not guarantee lot-disjoint generalization). Under `--split lot`, U examples overlapping evaluation lots are excluded. `protocol.json` records any removals. Under uniform/reversed controlled U priors, rare class examples can be duplicated. Always inspect `duplicate_fraction` before interpreting class-prior effects.
+
+
+## Final report workflow
+
+See [Final-report experiments and automated figures](docs/FINAL_REPORT.md) for all five model families, 100% labeled training, three seeds, prior shifts, and report-ready PNG/PDF/CSV outputs.

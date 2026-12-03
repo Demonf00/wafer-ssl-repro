@@ -98,7 +98,11 @@ def main(argv=None):
     for row in rows:
         for seed in args.seeds:
             cmd, out = build_command(row, seed, args)
-            if (out / "history.json").exists():
+            if (out / "best.pt").exists() and (out / ("history.json" if row["method"] == "simclr-pretrain" else "test_metrics.json")).exists():
+                import json
+                history = json.loads((out / "history.json").read_text(encoding="utf8"))
+                if len(history) != args.epochs:
+                    raise ValueError(f"Existing run has a different/incomplete epoch count: {out}")
                 print("SKIP already completed:", out)
                 continue
             if out.exists() and any(out.iterdir()):
