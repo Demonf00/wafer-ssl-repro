@@ -37,23 +37,56 @@ The runner defaults to **three seeds**, 30 epochs, 200 optimizer steps per epoch
 | D — Fred: SimCLR | `simclr_10pct` | `simclr_100pct` |
 | E — DINOv2 (confirm owner with team) | `dinov2_10pct` | `dinov2_100pct` |
 
-Copy only your row's commands. Both budgets can be run together; SimCLR pretraining is automatically included once per seed.
+**Do not launch all five models together.** Each teammate runs only their assigned model. Run the 10% and 100% experiments separately using the commands below. Each command runs one model at one label budget, with all three training seeds sequentially. For SimCLR only, the matching pretraining stage is automatically included and reused across budgets.
+
+#### A — Bao: Supervised ResNet-18
 
 ```bash
-# A — Supervised
-python scripts/run_report_experiments.py --profile all --only supervised_10pct supervised_100pct --execute
+# 10% labeled — seeds 42, 123, 456
+python scripts/run_report_experiments.py --profile core --only supervised_10pct --execute
 
-# B — FixMatch
-python scripts/run_report_experiments.py --profile all --only fixmatch_10pct fixmatch_100pct --execute
+# 100% labeled — seeds 42, 123, 456
+python scripts/run_report_experiments.py --profile full --only supervised_100pct --execute
+```
 
-# C — Dual-Head
-python scripts/run_report_experiments.py --profile all --only dualhead_10pct dualhead_100pct --execute
+#### B — Susan: FixMatch
 
-# D — SimCLR (includes matching pretraining checkpoints)
-python scripts/run_report_experiments.py --profile all --only simclr_10pct simclr_100pct --execute
+```bash
+# 10% labeled — seeds 42, 123, 456
+python scripts/run_report_experiments.py --profile core --only fixmatch_10pct --execute
 
-# E — DINOv2 frozen linear probe
-python scripts/run_report_experiments.py --profile all --only dinov2_10pct dinov2_100pct --execute
+# 100% labeled — seeds 42, 123, 456
+python scripts/run_report_experiments.py --profile full --only fixmatch_100pct --execute
+```
+
+#### C — Gao: Dual-Head prototype
+
+```bash
+# 10% labeled — seeds 42, 123, 456
+python scripts/run_report_experiments.py --profile core --only dualhead_10pct --execute
+
+# 100% labeled — seeds 42, 123, 456
+python scripts/run_report_experiments.py --profile full --only dualhead_100pct --execute
+```
+
+#### D — Fred: SimCLR
+
+```bash
+# 10% labeled — seeds 42, 123, 456
+python scripts/run_report_experiments.py --profile core --only simclr_10pct --execute
+
+# 100% labeled — seeds 42, 123, 456
+python scripts/run_report_experiments.py --profile full --only simclr_100pct --execute
+```
+
+#### E — DINOv2 (owner TBD)
+
+```bash
+# 10% labeled — seeds 42, 123, 456
+python scripts/run_report_experiments.py --profile core --only dinov2_10pct --execute
+
+# 100% labeled — seeds 42, 123, 456
+python scripts/run_report_experiments.py --profile full --only dinov2_100pct --execute
 ```
 
 To distribute GPU work, add `--seeds 42`, `--seeds 123`, or `--seeds 456` and coordinate ownership so no seed is duplicated. If you encounter VRAM problems, coordinate before changing batch size and keep a separate output root for changed configurations.
@@ -66,13 +99,15 @@ Prior shift is central to the research question. Owners of Models B and C should
 
 ```bash
 # B — FixMatch prior shift
-python scripts/run_report_experiments.py --profile shift --only fixmatch_10pct fixmatch_uniform_10pct fixmatch_reversed_10pct --execute
+python scripts/run_report_experiments.py --profile shift --only fixmatch_uniform_10pct --execute
+python scripts/run_report_experiments.py --profile shift --only fixmatch_reversed_10pct --execute
 
 # C — Dual-Head prior shift
-python scripts/run_report_experiments.py --profile shift --only dualhead_10pct dualhead_uniform_10pct dualhead_reversed_10pct --execute
+python scripts/run_report_experiments.py --profile shift --only dualhead_uniform_10pct --execute
+python scripts/run_report_experiments.py --profile shift --only dualhead_reversed_10pct --execute
 ```
 
-The matched runs reuse the same completed outputs from step 2. Inspect `duplicate_fraction` for uniform/reversed U; rare-class oversampling can confound prior-shift conclusions. Do not adjust the model based on test scores. Optional experiments: `--profile scarcity` (1%, 5%, 10%, 25% supervised/FixMatch) and `--profile resampling` (supervised labeled-only balancing). These are secondary to the agreed final-report requirements.
+The matched runs are the 10% commands in step 2; do not rerun them if already completed. Inspect `duplicate_fraction` for uniform/reversed U; rare-class oversampling can confound prior-shift conclusions. Do not adjust the model based on test scores. Optional experiments: `--profile scarcity` (1%, 5%, 10%, 25% supervised/FixMatch) and `--profile resampling` (supervised labeled-only balancing). These are secondary to the agreed final-report requirements.
 
 ### 4. Generate figures and share the original results
 
