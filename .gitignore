@@ -28,3 +28,6 @@ reports/
 
 # Local generated report artifacts
 reports/
+
+# Local team result archives and unpacked artifacts
+team_results/
