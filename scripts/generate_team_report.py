@@ -1,0 +1,535 @@
+import io, json, zipfile, re
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from report_figures import protocol_keys, dataset_overview
+
+CLASSES=['none','Center','Donut','Edge-Loc','Edge-Ring','Loc','Near-full','Random','Scratch']
+RARE=['Near-full','Donut','Random']
+METHODS={'supervised':'A','fixmatch':'B','dualhead':'C','simclr-finetune':'D','simclr-pretrain':'D','dinov2':'E'}
+METRICS=['macro_f1','balanced_accuracy','accuracy','macro_precision','macro_recall','defect_macro_f1','rare_macro_f1','rare_macro_recall','labeled_samples_seen','elapsed_seconds','total_elapsed_seconds']
+TARGET={42,123,456}
+CONDITIONS=[('A','10%'),('A','100%'),('B','10% matched'),('B','100%'),('B','10% uniform'),('B','10% reversed'),('C','10% matched'),('C','100%'),('C','10% uniform'),('C','10% reversed'),('D','10%'),('D','100%'),('D','pretrain'),('E','10%'),('E','100%')]
+NAMES={'A':'Supervised','B':'FixMatch','C':'Dual-Head','D':'SimCLR','E':'DINOv2'}
+
+def condition(p):
+    if p['method']=='simclr-pretrain': return 'pretrain'
+    f=f"{100*p['label_fraction']:g}%"
+    if p.get('balanced_sampling') or (p.get('run_config') or {}).get('balanced_sampling'): return f+' balanced'
+    if p['method'] in ('fixmatch','dualhead') and p.get('unlabeled_source')=='controlled': f+=' '+(p.get('controlled_prior') or {}).get('mode','unknown')
+    return f
+
+def scan(z, source, out):
+    names=[n for n in z.namelist() if not n.startswith('__MACOSX/') and not Path(n).name.startswith('._')]
+    ns=set(names)
+    for n in names:
+        if n.lower().endswith('.zip'):
+            try:
+                with zipfile.ZipFile(io.BytesIO(z.read(n))) as inner: scan(inner,source+'!'+n,out)
+            except Exception as e: out['errors'].append(f'{source}!{n}: {e}')
+    # Direct JSON artifacts have precedence over CSV exports from the same archive.
+    roots=[n for n in names if Path(n).name=='protocol.json']
+    for n in roots:
+        root=str(Path(n).parent).replace('\\','/')
+        def read(s):
+            k=root+'/'+s if root!='.' else s
+            return json.loads(z.read(k)) if k in ns else None
+        p=read('protocol.json');h=read('history.json');m=read('test_metrics.json')
+        if not p or not h or p.get('method') not in METHODS or p.get('completed') is False or (p.get('run_config') and not p.get('completed')): continue
+        if p['method']!='simclr-pretrain' and not m: continue
+        if len(h)!=30 or [x.get('epoch') for x in h]!=list(range(1,31)):
+            out['errors'].append(f'{source}!{root}: expected 30 consecutive epochs; excluded from standard experiment inventory')
+            continue
+        if p.get('classes')!=CLASSES:
+            out['errors'].append(f'{source}!{root}: unexpected class order')
+            continue
+        a=METHODS[p['method']];c=condition(p);seed=int(p['seed']);cfg=p.get('run_config') or {}; cp=p.get('controlled_prior') or {}
+        key=(a,c,seed)
+        row=dict(model=a,condition=c,seed=seed,source=source,artifact='raw JSON',device=p.get('device'),fingerprinted=bool(p.get('split_hashes') and p.get('labeled_ids_hash')),epochs=len(h),steps=cfg.get('steps_per_epoch',h[-1].get('train',{}).get('steps')),u_size=cp.get('n_selected',p.get('real_unlabeled_size')),checkpoint=(root+'/best.pt' if root!='.' else 'best.pt') in ns,elapsed_seconds=p.get('elapsed_seconds'),total_elapsed_seconds=(p['elapsed_seconds']+p['pretraining_elapsed_seconds'] if p.get('elapsed_seconds') is not None and p.get('pretraining_elapsed_seconds') is not None else p.get('elapsed_seconds') if p['method']!='simclr-finetune' else None),duplicate_fraction=cp.get('duplicate_fraction'),test_size=p.get('test_size'),split_hashes=p.get('split_hashes'),label_hash=p.get('label_hash'),labeled_ids_hash=p.get('labeled_ids_hash'),git_commit=p.get('git_commit'),labeled_samples_seen=sum(x['train']['labeled_samples_processed'] for x in h) if all('labeled_samples_processed' in x['train'] for x in h) else None)
+        # Keep protocol groups separate rather than merging differing schedules / pools.
+        comparable={k:v for k,v in cfg.items() if k not in ('seed','output','data_dir','init_backbone','workers')}
+        row['variant']=protocol_keys(p)[0]
+        row['data_seed']=p.get('data_seed')
+        row['run_path']=root
+        if row['checkpoint'] and seed==42 and (a,c) in [('A','10%'),('D','pretrain')]:
+            out['checkpoint_refs'].append((a,source,root,row['variant']))
+        if m and (np.asarray(m['confusion_matrix']).shape != (9,9) or np.asarray(m['confusion_matrix']).sum()!=p.get('test_size')):
+            out['errors'].append(f'{source}!{root}: invalid confusion matrix / test size')
+            continue
+        if m:
+            rep=m['report'];row.update({k:m[k] for k in ['macro_f1','accuracy','balanced_accuracy']});row.update(macro_precision=rep['macro avg']['precision'],macro_recall=rep['macro avg']['recall'],defect_macro_f1=np.mean([rep[k]['f1-score'] for k in CLASSES[1:]]),rare_macro_f1=np.mean([rep[k]['f1-score'] for k in RARE]),rare_macro_recall=np.mean([rep[k]['recall'] for k in RARE]));
+            per=[dict(model=a,condition=c,seed=seed,**{'class':k},f1=rep[k]['f1-score'],recall=rep[k]['recall'],precision=rep[k]['precision'],support=rep[k]['support']) for k in CLASSES]
+            cm=m['confusion_matrix']
+        else: per=[];cm=None
+        hist=[dict(model=a,condition=c,seed=seed,epoch=x['epoch'],**{'train.'+k:v for k,v in x['train'].items() if isinstance(v,(int,float))},**{'val.'+k:v for k,v in x['val'].items() if isinstance(v,(int,float))},**{f'pseudo.{k}.{cls}':values[i] for k,values in x['train'].get('pseudo_diagnostics',{}).items() for i,cls in enumerate(CLASSES)}) for x in h]
+        out['raw'].append(dict(row=row,per=per,hist=hist,cm=cm))
+    # Exported reports also contain actual per-seed metrics and history.
+    for n in names:
+        if Path(n).name!='runs.csv':continue
+        root=str(Path(n).parent).replace('\\','/')
+        def get(s):return (root+'/' if root!='.' else '')+s
+        def csv(s):return pd.read_csv(io.BytesIO(z.read(get(s)))) if get(s) in ns else pd.DataFrame()
+        r=csv('runs.csv'); per=csv('per_class_runs.csv'); hist=csv('history.csv'); counts=csv('dataset_class_counts.csv')
+        if not counts.empty:
+            candidate=counts.to_dict('records')
+            if out['dataset'] and candidate!=out['dataset']:out['errors'].append(f'{source}: conflicting exported dataset counts; first audit retained')
+            elif not out['dataset']:out['dataset']=candidate
+        prot={}
+        if get('protocols.json') in ns:
+            for x in json.loads(z.read(get('protocols.json'))):prot[(x['group'],x['protocol']['seed'])]=x['protocol']
+        for gid,g in r.groupby('group'):
+            p0=prot.get((gid,g.iloc[0].seed),{})
+            method=g.iloc[0].method
+            if method not in METHODS:continue
+            a=METHODS[method];c=condition(p0 or {'method':method,'label_fraction':g.iloc[0].label_fraction,'unlabeled_source':g.iloc[0].unlabeled_source,'controlled_prior':{'mode':g.iloc[0].prior}})
+            rows=[]
+            for _,rr in g.iterrows():
+                p=prot.get((gid,rr.seed),{});row=rr.to_dict()
+                if int(row.get('epochs',0))!=30:
+                    out['errors'].append(f'{source}: excluded non-standard epoch count for {gid} seed {rr.seed}')
+                    continue
+                row.update(model=a,condition=c,source=source,artifact='exported per-seed CSV',checkpoint=False,variant=protocol_keys(p)[0] if p else 'export-'+str(gid),steps=(p.get('run_config') or {}).get('steps_per_epoch'),split_hashes=p.get('split_hashes'),label_hash=p.get('label_hash'),labeled_ids_hash=p.get('labeled_ids_hash'));rows.append(row)
+            pc=per[per.group==gid].copy() if not per.empty else pd.DataFrame();hh=hist[hist.group==gid].copy() if not hist.empty else pd.DataFrame()
+            for f in (pc,hh):f['model']=a;f['condition']=c
+            cm=csv('confusion_counts_'+str(gid)+'.csv'); mat=cm.iloc[:,1:].values.tolist() if not cm.empty else None
+            out['exports'].append(dict(rows=rows,per=pc.to_dict('records'),hist=hh.to_dict('records'),cm=mat))
+    for n in names:
+        if Path(n).name=='original_vs_predicted_wafer_maps.png' and 'fixmatch' in n.lower():
+            out['qualitative']=z.read(n)
+            out['qualitative_source']=source+'!'+n
+
+def load(folder):
+    out={'raw':[],'exports':[],'dataset':[],'qualitative':None,'qualitative_source':'','checkpoint_refs':[],'errors':[]}
+    for p in sorted(Path(folder).glob('*.zip')):
+        try:
+            with zipfile.ZipFile(p) as z:scan(z,p.name,out)
+        except Exception as e:out['errors'].append(f'{p.name}: {e}')
+    return out
+
+# Supplied aggregate summary; replace with original Model D artifacts when found.
+D_SUMMARY={
+'10%':{'macro_f1':(.7785339950861365,.012485019690908658),'balanced_accuracy':(.7595651507633875,.024796827022326023),'accuracy':(.9636382325354301,.0013332325439207606),'macro_precision':(.8240348447261269,.03805313771101845),'macro_recall':(.7595651507633875,.024796827022326023),'defect_macro_f1':(.7526644718132806,.014007936895448317),'rare_macro_f1':(.7873849899779302,.01999447860149888),'rare_macro_recall':(.7937268889076119,.04351041203440587),'labeled_samples_seen':(192000,0),'elapsed_seconds':(356.2132864,4.2998591),'total_elapsed_seconds':(766.3359487,15.276862)},
+'100%':{'macro_f1':(.8883556254932395,.005974344617809823),'balanced_accuracy':(.8768627305322386,.0056172253130752),'accuracy':(.9793393208187179,.0006118994667689471),'macro_precision':(.9034224809951934,.008545447949799523),'macro_recall':(.8768627305322386,.0056172253130752),'defect_macro_f1':(.8755127704164796,.00670164515104823),'rare_macro_f1':(.8867439070724513,.013965783011972243),'rare_macro_recall':(.8866655432920494,.014211251695702731),'labeled_samples_seen':(3631920,0),'elapsed_seconds':(2574.048876,46.406961),'total_elapsed_seconds':(2984.171539,62.007827)},
+'pretrain':{'elapsed_seconds':(410.1226623,15.8687499),'total_elapsed_seconds':(410.1226623,15.8687499)}}
+
+# Chat logs are kept separate from artifact-backed three-seed results.
+LOGS=pd.DataFrame([
+['A','10%',42,.7999,.7795,.9619,'Earlier log; overlaps A seed 42, not counted again'],
+['B','10% matched',42,.8098,.7999,.9647,'One seed log; raw JSON missing'],
+['D','10%',None,.7784,.7757,.9648,'Earlier log; exact seed not stated, not pooled'],
+['E','unconfirmed',None,.5648,.5670,.9316,'One run log; label budget and seed unconfirmed']],columns=['model','condition','seed','best_val_f1','test_f1','test_accuracy','note'])
+B_CURVE=[.4031,.5351,.5318,.6350,.4983,.5551,.5474,.6336,.6769,.6712,.6432,.6484,.6582,.6096,.7624,.7263,.7246,.7221,.7620,.7635,.7529,.7275,.7422,.6539,.7964,.7426,.8098,.6936,.7245,.8003]
+E_CURVE=[.1715,.1696,.2375,.2697,.2455,.3451,.3202,.4062,.3253,.3694,.4618,.4371,.4241,.4091,.4898,.4737,.4878,.4594,.4268,.5121,.4924,.5265,.5025,.5134,.5216,.5244,.5648,.5302,.5203,.5427]
+
+def summarize(out):
+    groups={}; warnings=[]
+    # Prefer raw artifacts over exports of the same condition, but never merge variants.
+    for x in out['raw']:
+        r=x['row'];k=(r['model'],r['condition'],r['variant']);g=groups.setdefault(k,dict(rows=[],per=[],hist=[],cms=[]))
+        if r['seed'] in [q['seed'] for q in g['rows']]:
+            warnings.append(f"Duplicate input ignored: {r['model']} {r['condition']} seed {r['seed']}");continue
+        g['rows'].append(r);g['per']+=x['per'];g['hist']+=x['hist'];
+        if x['cm'] is not None:g['cms'].append(x['cm'])
+    for x in out['exports']:
+        if not x['rows']:continue
+        r=x['rows'][0];k=(r['model'],r['condition'],r['variant']);
+        if k in groups:
+            old={int(q['seed']) for q in groups[k]['rows']}
+            new={int(q['seed']) for q in x['rows']}
+            if new.issuperset(old) and new!=old:
+                warnings.append(f'{k[:2]}: complete exported cohort replaces overlapping partial raw cohort; no double counting')
+            else:
+                warnings.append(f'{k[:2]}: overlapping raw/export variant; kept prior cohort, no double counting')
+                continue
+        if len({int(q['seed']) for q in x['rows']})!=len(x['rows']):
+            warnings.append(f'{k[:2]}: duplicate seeds within exported cohort; excluded')
+            continue
+        groups[k]=dict(rows=x['rows'],per=x['per'],hist=x['hist'],cms=[x['cm']] if x['cm'] is not None else [])
+    records=[];details={};runs=[]
+    for (a,c,v),g in groups.items():
+        f=pd.DataFrame(g['rows']);s=set(f.seed.astype(int)); rec=dict(model=a,condition=c,n=len(s),seeds=','.join(map(str,sorted(s))),status='Complete' if s==TARGET else 'Partial',evidence=f.artifact.iloc[0],source=f.source.iloc[0],device=str(f.device.iloc[0]),variant=v,checkpoint='seed 42 present' if any(r.get('checkpoint') and r['seed']==42 for r in g['rows']) else 'Not received')
+        for m in METRICS:
+            vals=pd.to_numeric(f[m],errors='coerce').dropna() if m in f else pd.Series(dtype=float);rec[m+'_mean']=vals.mean();rec[m+'_std']=vals.std(ddof=1)
+        records.append(rec);details[(a,c,v)]=g;runs.extend(g['rows'])
+    for c,metrics in D_SUMMARY.items():
+        if any(r['model']=='D' and r['condition']==c for r in records):continue
+        rec=dict(model='D',condition=c,n=3,seeds='not independently checked',status='Summary only',evidence='user-supplied summary.csv text',source='conversation',device='cuda',variant='summary snapshot',checkpoint='Not verified from archive')
+        for m,(mean,sd) in metrics.items():rec[m+'_mean']=mean;rec[m+'_std']=sd
+        records.append(rec)
+    for a,c in CONDITIONS:
+        if not any(r['model']==a and r['condition']==c for r in records):
+            records.append(dict(model=a,condition=c,n=0,seeds='',status='Log only' if (a,c)==('B','10% matched') else 'Missing',evidence='seed 42 console log' if (a,c)==('B','10% matched') else 'Not received',source='',device='',variant='missing',checkpoint='Not received'))
+    df=pd.DataFrame(records)
+    for m in METRICS:
+        for suffix in ('_mean','_std'):
+            if m+suffix not in df:df[m+suffix]=np.nan
+    df['order']=[CONDITIONS.index((a,c)) if (a,c) in CONDITIONS else 99 for a,c in zip(df.model,df.condition)];df=df.sort_values(['order','variant']).reset_index(drop=True);df['display']=df.model+' '+df.condition
+    return df,details,pd.DataFrame(runs),warnings
+
+
+from matplotlib.colors import ListedColormap
+from matplotlib.ticker import PercentFormatter
+import matplotlib as mpl
+mpl.rcParams.update({'font.size':10,'axes.spines.top':False,'axes.spines.right':False,'figure.dpi':130,'axes.titleweight':'bold'})
+COLORS={'A':'#355b8c','B':'#008e8b','C':'#b86b22','D':'#7449a5','E':'#627180'}
+
+def missing_figure(title,message):
+    fig,ax=plt.subplots(figsize=(9,2.0));ax.axis('off');ax.text(.02,.82,title,fontsize=14,weight='bold',transform=ax.transAxes);ax.text(.02,.48,message,fontsize=11,wrap=True,transform=ax.transAxes,color='#566376');fig.tight_layout();return fig
+
+def dataset_plot(out):
+    if not out['dataset']:return missing_figure('Fig. 1 — Dataset and protocol overview','MISSING: dataset class counts and prepared split metadata.')
+    d=pd.DataFrame(out['dataset']).set_index('class').reindex(CLASSES)
+    fig,ax=plt.subplots(figsize=(9,3.5));d[['train','val','test']].plot.bar(ax=ax,color=['#355b8c','#8bb9bc','#d4a765'],width=.75);ax.set_yscale('log');ax.set_ylabel('Wafer count (log scale)');ax.set_xlabel('');ax.tick_params(axis='x',rotation=25);ax.set_title('Dataset class imbalance and shared split');fig.tight_layout();return fig
+
+def main_plot(df):
+    base=df[df.condition.isin(['10%','10% matched','100%'])];fig,axes=plt.subplots(1,3,figsize=(12,4.5),sharey=True)
+    for ax,m,title in zip(axes,['macro_f1','balanced_accuracy','rare_macro_f1'],['Macro-F1','Balanced accuracy','Rare-class macro-F1']):
+        for i,a in enumerate(NAMES):
+            for j,b in enumerate(['10%','100%']):
+                cond='10% matched' if b=='10%' and a in 'BC' else b;g=base[(base.model==a)&(base.condition==cond)];y=i+(j-.5)*.29
+                g=g[g[m+'_mean'].notna()]
+                if len(g)==1:
+                    r=g.iloc[0];v=r[m+'_mean'];sd=r.get(m+'_std');ax.barh(y,v,height=.24,color=COLORS[a],alpha=.45 if j==0 else .95,xerr=sd if pd.notna(sd) else None,capsize=2);ax.text(min(v+.025,.99),y,f'{v:.3f} (n={int(r.n)})',va='center',fontsize=8)
+                else:ax.text(.02,y,'Missing' if len(g)==0 else 'Variants',va='center',fontsize=8,color='#777')
+        ax.set_xlim(0,1.28);ax.set_title(title);ax.set_xlabel('Score');ax.grid(axis='x',alpha=.18)
+    axes[0].set_yticks(range(5),[f'{a} {NAMES[a]}' for a in NAMES]);axes[0].invert_yaxis();fig.suptitle('Fig. 2 | Provisional model comparison — mean ± sample SD');fig.text(.5,.015,'Light = 10%; dark = 100%. Missing = no numeric result; n = available seeds or reported count. See inventory for protocol variants.',ha='center',fontsize=9);fig.tight_layout(rect=[0,.05,1,.93]);return fig
+
+def perclass_plot(details,df):
+    items=[]
+    for (a,c,v),g in details.items():
+        if not g['per'] or c=='pretrain':continue
+        f=pd.DataFrame(g['per']);items.append((f'{a} {c} [{v[:6]}]',f.groupby('class')[['f1','recall']].mean().reindex(CLASSES)))
+    if not items:return missing_figure('Fig. 3 — Per-class results','MISSING: per-class metrics.')
+    fig,axes=plt.subplots(2,1,figsize=(10,max(4.2,len(items)*.8+1.8)));labels=[x[0] for x in items]
+    for ax,m in zip(axes,['f1','recall']):
+        vals=np.array([x[1][m] for x in items]);im=ax.imshow(vals,vmin=0,vmax=1,cmap='Blues',aspect='auto');ax.set_xticks(range(9),CLASSES,rotation=20,ha='right');ax.set_yticks(range(len(items)),labels);ax.set_title(m.upper());
+        for i in range(len(items)):
+            for j in range(9):ax.text(j,i,f'{vals[i,j]:.2f}',ha='center',va='center',fontsize=8,color='white' if vals[i,j]>.58 else '#142338')
+    fig.suptitle('Fig. 3 | Per-class seed means — available groups only');fig.tight_layout();return fig
+
+def confusion_plot(details):
+    items=[(f'{a} {c} [{v[:6]}]',np.sum(g['cms'],axis=0)) for (a,c,v),g in details.items() if g['cms']]
+    if not items:return missing_figure('Fig. 4 — Confusion matrices','MISSING: confusion counts.')
+    n=len(items);cols=2;rows=(n+1)//2;fig,axes=plt.subplots(rows,cols,figsize=(10,3.45*rows),squeeze=False)
+    for ax,(title,cm) in zip(axes.flat,items):
+        norm=cm/np.maximum(cm.sum(axis=1,keepdims=True),1);ax.imshow(norm,vmin=0,vmax=1,cmap='Blues');ax.set_xticks(range(9),CLASSES,rotation=50,ha='right',fontsize=7);ax.set_yticks(range(9),CLASSES,fontsize=7);ax.set_title(title,fontsize=10)
+        for i in range(9):
+            for j in range(9):
+                if norm[i,j]>=.05:ax.text(j,i,f'{norm[i,j]:.0%}',ha='center',va='center',fontsize=7,color='white' if norm[i,j]>.55 else '#142338')
+    for ax in list(axes.flat)[n:]:ax.axis('off')
+    fig.suptitle('Fig. 4 | Pooled test predictions, row-normalized');fig.tight_layout();return fig
+
+def learning_plot(details):
+    fig,axes=plt.subplots(1,2,figsize=(10,4));
+    for (a,c,v),g in details.items():
+        if not g['hist'] or c=='pretrain':continue
+        f=pd.DataFrame(g['hist']);label=a+' '+c+' ['+v[:6]+']'
+        for ax,m in zip(axes,['val.macro_f1','train.loss']):
+            if m not in f:continue
+            agg=f.groupby('epoch')[m].agg(['mean','std']);xx=agg.index.to_numpy(float);mu=agg['mean'].to_numpy(float);sd=agg['std'].to_numpy(float);style='--' if '100%' in c else '-';ax.plot(xx,mu,style,label=label,color=COLORS[a]);ax.fill_between(xx,mu-sd,mu+sd,color=COLORS[a],alpha=.10)
+    if not any(a=='B' and c=='10% matched' for a,c,v in details):axes[0].plot(range(1,31),B_CURVE,':',color=COLORS['B'],label='B 10% seed 42 log')
+    if not any(a=='E' for a,c,v in details):axes[0].plot(range(1,31),E_CURVE,':',color=COLORS['E'],label='E log (budget/seed unknown)')
+    axes[0].set_title('Validation macro-F1');axes[1].set_title('Training loss (objectives differ)')
+    for ax in axes:ax.set_xlabel('Epoch');ax.grid(alpha=.18);ax.legend(fontsize=7,loc='best')
+    fig.suptitle('Fig. 6 | Learning curves — mean ± SD where available');fig.tight_layout();return fig
+
+def cost_plot(df):
+    fig,ax=plt.subplots(figsize=(8,3.5))
+    for _,r in df.iterrows():
+        if pd.notna(r.get('total_elapsed_seconds_mean')) and pd.notna(r.get('macro_f1_mean')):
+            ax.scatter(r.total_elapsed_seconds_mean/60,r.macro_f1_mean,color=COLORS[r.model],s=50);ax.annotate(r.display+' ('+r.device+')',(r.total_elapsed_seconds_mean/60,r.macro_f1_mean),xytext=(5,5),textcoords='offset points',fontsize=8)
+    ax.set_xlabel('Mean elapsed minutes per seed (incl. pretrain when recorded)');ax.set_ylabel('Test macro-F1');ax.set_title('Fig. 8 | Recorded compute vs. performance (descriptive only)');ax.set_xlim(left=0);ax.grid(alpha=.2);fig.tight_layout();return fig
+
+def acceptance_plot(details):
+    fig,ax=plt.subplots(figsize=(8,3.2));n=0
+    for (a,c,v),g in details.items():
+        f=pd.DataFrame(g['hist']);m='train.pseudo_label_acceptance'
+        if m not in f or not f[m].notna().any():continue
+        t=f.groupby('epoch')[m].agg(['mean','std']);x=t.index.to_numpy(float);mu=t['mean'].to_numpy(float);sd=t['std'].to_numpy(float);ax.plot(x,mu,label=a+' '+c,color=COLORS[a]);ax.fill_between(x,mu-sd,mu+sd,alpha=.12,color=COLORS[a]);n+=1
+    if not n:plt.close(fig);return missing_figure('Fig. 9 — Pseudo-label diagnostics','MISSING: acceptance histories and class-level pseudo-label diagnostics.')
+    ax.set_ylim(0,1.03);ax.set_xlabel('Epoch');ax.set_ylabel('Acceptance rate');ax.set_title('Fig. 9 | Aggregate pseudo-label acceptance (partial)');ax.legend();ax.grid(alpha=.18);fig.tight_layout();return fig
+
+def budget_plot(df):
+    fig,ax=plt.subplots(figsize=(8,3.2))
+    for a in NAMES:
+        for b in ['1%','5%','10%','25%','100%']:
+            c=b+' matched' if a in 'BC' and b!='100%' else b;g=df[(df.model==a)&(df.condition==c)&df.macro_f1_mean.notna()]
+            for _,r in g.iterrows():ax.errorbar(int(b[:-1]),r.macro_f1_mean,yerr=r.macro_f1_std if pd.notna(r.macro_f1_std) else None,fmt='o',color=COLORS[a],capsize=3,label=a+' '+b)
+    ax.set_xscale('log');ax.set_xticks([1,5,10,25,100],['1%','5%','10%','25%','100%']);ax.set_ylabel('Macro-F1');ax.set_xlabel('Labeled training budget');ax.set_title('Fig. 7 | Available label-budget conditions (descriptive)');if ax.get_legend_handles_labels()[0]:ax.legend(ncol=2,fontsize=8)
+    ax.grid(alpha=.18);fig.tight_layout();return fig
+
+def prior_plot(df):
+    fig,ax=plt.subplots(figsize=(8,3.1));n=0
+    for a in 'BC':
+        for i,c in enumerate(['10% matched','10% uniform','10% reversed']):
+            for _,r in df[(df.model==a)&(df.condition==c)&df.macro_f1_mean.notna()].iterrows():
+                ax.errorbar(i+(-.10 if a=='B' else .10),r.macro_f1_mean,yerr=r.macro_f1_std if pd.notna(r.macro_f1_std) else None,fmt='o',color=COLORS[a],capsize=3,label=a+' '+c);n+=1
+    if not n:plt.close(fig);return missing_figure('Fig. 5 — Prior shift','MISSING: matched, uniform and reversed controlled-U results.')
+    ax.set_xticks(range(3),['Matched','Uniform','Reversed']);ax.set_ylabel('Macro-F1');ax.set_title('Fig. 5 | Prior shift — available controlled-U groups only');ax.legend(fontsize=8);ax.grid(alpha=.18);fig.tight_layout();return fig
+
+
+
+# ---------------------------------------------------------------------------
+# Refreshable team report: no training, no manual figure editing.
+# ---------------------------------------------------------------------------
+import argparse
+import hashlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+from datetime import datetime
+from matplotlib.backends.backend_pdf import PdfPages
+
+ROOT=Path(__file__).resolve().parents[1]
+OWNERS={'A':'Bao','B':'Susan','C':'Gao','D':'Fred','E':'Owner TBD'}
+
+def missing_inventory(summary):
+    rows=[]
+    for a,c in CONDITIONS:
+        matches=summary[(summary.model==a)&(summary.condition==c)]
+        for _,x in matches.iterrows():
+            seeds=set(int(s) for s in str(x.seeds).split(',') if s.isdigit())
+            missing=sorted(TARGET-seeds)
+            status=x.status
+            needed='None for target seed coverage'
+            if missing:
+                needed='Provide original protocol/history/test metrics for seeds '+', '.join(map(str,missing))
+                if status=='Summary only':needed='Provide original three-seed artifacts to verify reported summary'
+            if a=='A' and c=='10%' and x.checkpoint!='seed 42 present':
+                needed+='; seed-42 best.pt + protocol for Fig. 10'
+            if a=='D' and c=='pretrain' and x.checkpoint!='seed 42 present':
+                needed+='; seed-42 pretraining best.pt + protocol for Fig. 10'
+            if x.evidence=='exported per-seed CSV':needed+='; raw folders preferred for reproducibility'
+            if a=='E' and status=='Missing':needed+='; identify seed and labeled budget of earlier log'
+            rows.append(dict(owner=OWNERS[a],model=a,condition=c,variant=str(x.variant)[:16],
+                             status=status,n=int(x.n),received_seeds=str(x.seeds),missing_seeds=','.join(map(str,missing)),
+                             evidence=x.evidence,source=x.source,needed=needed))
+    return pd.DataFrame(rows)
+
+def figure_page(pdf, out, name, fig):
+    fig.savefig(out/(name+'.png'),dpi=300,bbox_inches='tight')
+    fig.savefig(out/(name+'.pdf'),bbox_inches='tight')
+    pdf.savefig(fig,bbox_inches='tight')
+    plt.close(fig)
+
+def text_page(title, lines):
+    fig=plt.figure(figsize=(8.3,11.7),facecolor='white')
+    fig.text(.07,.95,title,fontsize=17,weight='bold',color='#193450',va='top')
+    y=.895
+    for line in lines:
+        for part in textwrap.wrap(str(line),width=92,break_long_words=True,break_on_hyphens=False) or ['']:
+            fig.text(.07,y,part,fontsize=10,va='top',color='#243547')
+            y-=.019
+        y-=.011
+    fig.text(.07,.035,'CS7643 / WM-811K — generated evidence snapshot, not final conclusions',fontsize=8,color='#657585')
+    return fig
+
+def table_page(title, table, note=''):
+    fig,ax=plt.subplots(figsize=(11.7,max(4,1.7+.34*len(table))))
+    ax.axis('off')
+    fig.suptitle(title,fontsize=15,weight='bold',y=.97)
+    t=ax.table(cellText=table.fillna('—').astype(str).values,colLabels=list(table.columns),
+               cellLoc='left',colLoc='left',loc='center')
+    t.auto_set_font_size(False);t.set_fontsize(9);t.scale(1,1.5)
+    t.auto_set_column_width(col=list(range(len(table.columns))))
+    for (i,j),cell in t.get_celld().items():
+        cell.set_edgecolor('#e1e6eb')
+        if i==0:cell.set_facecolor('#254764');cell.get_text().set_color('white');cell.get_text().set_weight('bold')
+        elif i%2==0:cell.set_facecolor('#f0f4f7')
+    if note:fig.text(.04,.045,note,fontsize=9,wrap=True,color='#526375')
+    fig.tight_layout(rect=[0,.07,1,.93]);return fig
+
+def metric_text(x,y):
+    if pd.isna(x):return 'Missing'
+    return f'{100*x:.2f} ± {100*y:.2f}' if pd.notna(y) else f'{100*x:.2f} (SD n/a)'
+
+def image_page(title,path,note):
+    img=plt.imread(path)
+    fig,ax=plt.subplots(figsize=(8.3,11.7))
+    ax.imshow(img);ax.axis('off')
+    fig.suptitle(title,fontsize=14,weight='bold')
+    fig.text(.06,.04,note,fontsize=9,wrap=True)
+    fig.tight_layout(rect=[0,.07,1,.93]);return fig
+
+def extract_checkpoint(folder,ref,dest):
+    # Read exact archive members into fixed temporary filenames; never extractall.
+    _,source,root,_=ref
+    parts=source.split('!')
+    dest.mkdir(parents=True,exist_ok=True)
+    with zipfile.ZipFile(Path(folder)/parts[0]) as first:
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            z=first
+            for member in parts[1:]:
+                z=stack.enter_context(zipfile.ZipFile(io.BytesIO(z.read(member))))
+            for name in ('protocol.json','best.pt'):
+                member=(root+'/' if root!='.' else '')+name
+                with z.open(member) as f,(dest/name).open('wb') as g:shutil.copyfileobj(f,g)
+    return dest/'best.pt'
+
+def representation(folder,data_dir,out,scan_result,skip=False):
+    if skip:return None,'Not generated: --skip-representation was selected.'
+    refs=scan_result['checkpoint_refs']
+    groups={a:[x for x in refs if x[0]==a] for a in ('A','D')}
+    if not all(groups.values()):
+        missing=[a for a in groups if not groups[a]]
+        return None,'Missing seed-42 checkpoint + adjacent protocol: '+', '.join(missing)+'.'
+    if any(len({x[3] for x in groups[a]})!=1 for a in groups):
+        return None,'Multiple checkpoint protocol variants: select a single A 10% and D pretrain cohort before representation.'
+    if not (data_dir/'labeled_maps.npy').is_file():
+        return None,'Missing prepared dataset for checkpoint inference.'
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            a=extract_checkpoint(folder,groups['A'][0],Path(tmp)/'A')
+            d=extract_checkpoint(folder,groups['D'][0],Path(tmp)/'D')
+            p=subprocess.run([sys.executable,str(ROOT/'scripts/representation.py'),'--supervised',str(a),
+                '--simclr',str(d),'--data-dir',str(data_dir),'--output',str(out/'representation'),'--probe'],
+                cwd=ROOT,capture_output=True,text=True,check=True)
+            (out/'representation_log.txt').write_text(p.stdout+'\n'+p.stderr,encoding='utf8')
+        return out/'representation'/'representation_tsne.png','Same held-out IDs; separate exploratory t-SNE projections. Linear probe metrics saved alongside the figure.'
+    except Exception as e:
+        message=getattr(e,'stderr',None) or str(e)
+        (out/'representation_error.txt').write_text(message,encoding='utf8')
+        return None,'Representation could not be generated. See representation_error.txt for the exact error.'
+
+def class_diagnostics(details,out):
+    rows=[]
+    for (a,c,v),g in details.items():
+        for h in g['hist']:
+            for cls in CLASSES:
+                seen=h.get(f'pseudo.seen.{cls}');accepted=h.get(f'pseudo.accepted.{cls}');correct=h.get(f'pseudo.correct.{cls}')
+                if any(pd.isna(x) for x in (seen,accepted,correct)):continue
+                rows.append(dict(model=a,condition=c,variant=v,seed=h['seed'],epoch=h['epoch'],class_name=cls,
+                                 seen=seen,accepted=accepted,correct=correct,acceptance=accepted/seen if seen else np.nan,
+                                 accepted_accuracy=correct/accepted if accepted else np.nan))
+    if not rows:return []
+    f=pd.DataFrame(rows);f.to_csv(out/'pseudo_label_diagnostics.csv',index=False)
+    figs=[]
+    for (a,c,v),g in f.groupby(['model','condition','variant']):
+        fig,axes=plt.subplots(1,2,figsize=(11,4.5))
+        for cls,part in g.groupby('class_name'):
+            for ax,metric in zip(axes,['acceptance','accepted_accuracy']):
+                s=part.groupby('epoch')[metric].mean()
+                ax.plot(s.index,s,label=cls);ax.set_ylim(0,1.03);ax.set_title(metric.replace('_',' '));ax.set_xlabel('Epoch')
+        axes[1].legend(fontsize=7,ncol=2)
+        fig.suptitle(f'Fig. 9 | {a} {c} [{v[:6]}] — controlled-U class-level diagnostics')
+        fig.tight_layout()
+        figs.append((f'fig9_class_{a}_{v[:10]}',fig))
+    return figs
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description='Build a refreshable PDF and figures from team archives; never trains.')
+    p.add_argument('--team-results',type=Path,default=ROOT/'team_results')
+    p.add_argument('--data-dir',type=Path,default=ROOT/'data/processed')
+    p.add_argument('--output',type=Path,default=ROOT/'reports/team_report')
+    p.add_argument('--skip-representation',action='store_true',help='Skip optional checkpoint inference / linear probe')
+    args=p.parse_args(argv)
+    folder=args.team_results.resolve()
+    if not folder.is_dir():p.error(f'Create {folder} and place teammate ZIPs there.')
+    output=args.output.resolve();output.mkdir(parents=True,exist_ok=True)
+    stamp=datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    out=output/'snapshots'/stamp;out.mkdir(parents=True)
+    scan_result=load(folder)
+    summary,details,runs,warnings=summarize(scan_result)
+    inventory=missing_inventory(summary)
+    inventory.to_csv(out/'experiment_inventory.csv',index=False)
+    summary.to_csv(out/'summary.csv',index=False)
+    runs.to_csv(out/'per_seed_runs.csv',index=False)
+    LOGS.to_csv(out/'historical_console_logs.csv',index=False)
+    per=[];history=[]
+    for (a,c,v),g in details.items():
+        per.extend(dict(x,variant=v) for x in g['per'])
+        history.extend(dict(x,variant=v) for x in g['hist'])
+    pd.DataFrame(per).to_csv(out/'per_class_runs.csv',index=False)
+    pd.DataFrame(history).to_csv(out/'history.csv',index=False)
+    if (args.data_dir/'labeled_maps.npy').is_file():
+        try:
+            dataset_overview(args.data_dir,out)
+            scan_result['dataset']=pd.read_csv(out/'dataset_class_counts.csv').to_dict('records')
+        except Exception as e: warnings.append(f'Prepared dataset overview failed: {e}')
+    if scan_result['dataset']:
+        pd.DataFrame(scan_result['dataset']).to_csv(out/'dataset_class_counts.csv',index=False)
+    rep,rep_note=representation(folder,args.data_dir.resolve(),out,scan_result,args.skip_representation)
+    warning_lines=scan_result['errors']+warnings
+    for (a,c,v),g in details.items():
+        if not all(q.get('fingerprinted') for q in g['rows']):
+            warning_lines.append(f'{a} {c} [{v[:10]}]: legacy/unknown dataset identity; do not treat as a verified matched comparison.')
+    if len(summary[(summary.model=='D')&(summary.condition=='100%')])>0:
+        for _,x in summary[(summary.model=='D')&(summary.condition=='100%')].iterrows():
+            exposure=x.get('labeled_samples_seen_mean')
+            if pd.notna(exposure):warning_lines.append(f'D 100% [{str(x.variant)[:10]}]: {exposure:,.0f} labeled sample exposures per seed; compare against fixed-step schedule before making claims.')
+    warning_lines.extend(['The same test set is reused across training seeds; seed SD is not a confidence interval.',
+        'Distinct protocol variants are not pooled. Hardware, unlabeled-source and training schedule differences confound descriptive comparisons.',
+        'Uniform/reversed U may duplicate wafers; check duplicate_fraction. DINOv2 uses external pretraining; Dual-Head is a prototype.',
+        'Summary-only D values and historical console logs are not original per-seed artifacts; raw archives supersede the D snapshot.'])
+    (out/'warnings.txt').write_text('\n'.join(warning_lines)+'\n',encoding='utf8')
+    # Report progress derives from current input rather than a hard-coded snapshot.
+    complete=sum(any((summary.model==a)&(summary.condition==c)&(summary.status=='Complete')) for a,c in CONDITIONS)
+    summary_only=sum(any((summary.model==a)&(summary.condition==c)&(summary.status=='Summary only')) for a,c in CONDITIONS)
+    pdf_path=out/'Team_Report.pdf'
+    with PdfPages(pdf_path) as pdf:
+        fig=text_page('WM-811K | Team experiment report',[
+            'Generated: '+datetime.now().isoformat(timespec='seconds'),
+            'Research question: Does unlabeled wafer data improve rare-defect classification at a fixed labeled budget, and how sensitive are SSL methods to unlabeled class-prior shift?',
+            f'Coverage: {complete}/{len(CONDITIONS)} planned conditions have all target seeds in a single artifact-backed protocol group; {summary_only} additional conditions have only a reported summary.',
+            'Target seeds: 42, 123, 456. Missing means not received or not verifiable, not necessarily not trained.',
+            'Input archives: '+(', '.join(p.name for p in sorted(folder.glob('*.zip'))) or 'None'),
+            'Read the experiment inventory for exact missing seeds and owner actions. No blank metric is imputed.',
+            'This is a preliminary descriptive report. Verify shared split hashes, label budgets, compute schedules and U pool sizes before making comparative or causal claims.',
+            'Fig. 10: '+rep_note,
+            'Full provenance, warning messages, CSVs and individual PNG/PDF figures are in the same snapshot folder.'])
+        pdf.savefig(fig);plt.close(fig)
+        display_table=inventory[['owner','model','condition','variant','status','received_seeds','missing_seeds']].rename(columns={'received_seeds':'Received','missing_seeds':'Missing'})
+        for start in range(0,len(display_table),18):
+            fig=table_page('Experiment coverage — missing seeds by model',display_table.iloc[start:start+18], 'Complete means target seed coverage, not proof all protocols are comparable.')
+            pdf.savefig(fig,bbox_inches='tight');plt.close(fig)
+        mt=summary[['model','condition','n','status']].copy()
+        mt['variant']=summary.variant.str[:10]
+        for metric in ('macro_f1','balanced_accuracy','accuracy','rare_macro_f1','macro_precision','macro_recall'):
+            mt[metric]=[metric_text(x,y) for x,y in zip(summary[metric+'_mean'],summary[metric+'_std'])]
+        mt.to_csv(out/'metric_table.csv',index=False)
+        for start in range(0,len(mt),15):
+            fig=table_page('Test performance — percentages, mean ± sample SD',mt.iloc[start:start+15],'Pretrain has no classifier metrics. Partial or summary-only evidence is labeled.')
+            pdf.savefig(fig,bbox_inches='tight');plt.close(fig)
+        if (out/'dataset_samples.png').is_file():
+            figure_page(pdf,out,'fig1_dataset',image_page('Fig. 1 | Shared dataset and protocol',out/'dataset_samples.png','Representative training maps; split counts and controlled/real U protocol are on the next page.'))
+        figure_page(pdf,out,'fig1_counts',dataset_plot(scan_result))
+        if (out/'dataset_protocol.png').is_file():
+            fig=image_page('Fig. 1 | Data split and training protocol',out/'dataset_protocol.png','Validation selects checkpoints; the held-out test set is not used for model selection.')
+            pdf.savefig(fig,bbox_inches='tight');plt.close(fig)
+        for name,make in [
+            ('fig2_comparison',lambda:main_plot(summary)),('fig3_perclass',lambda:perclass_plot(details,summary)),
+            ('fig4_confusion',lambda:confusion_plot(details)),('fig5_prior_shift',lambda:prior_plot(summary)),
+            ('fig6_learning',lambda:learning_plot(details)),('fig7_budget',lambda:budget_plot(summary)),
+            ('fig8_compute',lambda:cost_plot(summary)),('fig9_acceptance',lambda:acceptance_plot(details))]:
+            figure_page(pdf,out,name,make())
+        for name,fig in class_diagnostics(details,out):figure_page(pdf,out,name,fig)
+        fig=image_page('Fig. 10 | Representation analysis',rep,rep_note) if rep and rep.is_file() else missing_figure('Fig. 10 — Representation analysis',rep_note)
+        figure_page(pdf,out,'fig10_representation',fig)
+        if scan_result['qualitative']:
+            q=out/'qualitative_source.png';q.write_bytes(scan_result['qualitative'])
+            fig=image_page('Appendix | Supplied FixMatch wafer predictions',q,'Qualitative seed-42 example from teammate archive; not an aggregate metric. Source: '+scan_result['qualitative_source'])
+        else:fig=missing_figure('Appendix — qualitative wafer examples','Missing: supplied prediction figure. Use fixed held-out IDs and seed 42.')
+        figure_page(pdf,out,'appendix_wafer_predictions',fig)
+        # Dynamic owner handoff, never stale prose copied from the old PDF.
+        handoff=[f"{q.owner} / {q.model} {q.condition} [{q.variant}]: {q.needed}" for q in inventory.itertuples() if q.needed!='None for target seed coverage']
+        if not handoff:handoff=['All planned seed groups are present. Verify warnings and remaining figure-specific artifacts.']
+        for start in range(0,len(handoff),10):
+            fig=text_page('Team handoff — remaining evidence',handoff[start:start+10]);pdf.savefig(fig);plt.close(fig)
+        for start in range(0,len(warning_lines),8):
+            fig=text_page('Protocol and provenance warnings',warning_lines[start:start+8]);pdf.savefig(fig);plt.close(fig)
+    # Preserve every snapshot; atomically publish the new PDF only after success.
+    tmp=output/'Team_Report.tmp.pdf';shutil.copy2(pdf_path,tmp);tmp.replace(output/'Team_Report.pdf')
+    (output/'latest.txt').write_text(str(out.relative_to(output))+'\n',encoding='utf8')
+    print(f'Wrote report: {output/"Team_Report.pdf"}')
+    print(f'Full snapshot: {out}')
+    print(f'Complete target-seed conditions: {complete}/{len(CONDITIONS)}; summary only: {summary_only}')
+    return out
+
+if __name__=='__main__':
+    main()
