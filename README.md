@@ -8,7 +8,7 @@
 
 **Workflow: pull main → train your own model at 10% and 100% → results saved automatically → generate figures → share a ZIP → combine everyone's results.**
 
-Deadline: Saturday, December 5, 2026. Meeting: Sunday, December 6, 8 PM CST (9 PM EST). [Shared plan](https://docs.google.com/document/d/1pQV-6PankNfZD_F62Kz17fIRBhVA_bXlD2IDrPzF9Sg/edit?tab=t.0).
+[Shared plan](https://docs.google.com/document/d/1pQV-6PankNfZD_F62Kz17fIRBhVA_bXlD2IDrPzF9Sg/edit?tab=t.0).
 
 ### Step 1 — Everyone: update and check the dataset
 
@@ -152,21 +152,27 @@ ZIP your completed run folders from `runs/report/` (preserve the folder names). 
 
 Use the filenames `model_A.zip`, `model_B.zip`, `model_C.zip`, `model_D.zip`, `model_E.zip` if possible. Include all three seeds for each assigned condition.
 
-### Step 7 — Report owner only: combine everyone's results
+### Step 7 — Report owner only: one-command report refresh
 
-Put the five ZIPs in `team_results/` under the repository root. No extraction is required.
-
-```bash
-python scripts/report_figures.py --runs team_results/model_A.zip team_results/model_B.zip team_results/model_C.zip team_results/model_D.zip team_results/model_E.zip --data-dir data/processed --output reports/final
-```
-
-Use actual ZIP names if different; do not include duplicate runs. This generates cross-model comparisons, dataset overview, prior-shift plots, learning curves, per-class metrics, summary tables and paired statistics. See `reports/final/summary.csv`, `per_class_summary.csv`, `runs.csv`, and `README.txt` for completeness and comparability warnings. Legacy runs and different configurations are separated rather than silently pooled.
-
-For Fig. 10 (t-SNE and optional linear probe), obtain the seed-42 supervised and SimCLR **pretraining** checkpoints with their adjacent protocol.json files, place them at the paths below (or substitute their actual paths), and run:
+Keep all team result ZIPs in `team_results/` (original filenames are fine; nested ZIPs and exported report CSVs are supported). From the repository root:
 
 ```bash
-python scripts/representation.py --supervised runs/report/supervised_10pct-seed42/best.pt --simclr runs/report/simclr_pretrain-seed42/best.pt --output reports/representation --probe
+python scripts/generate_team_report.py
 ```
+
+Open **`reports/team_report/Team_Report.pdf`**. It includes the current experiment coverage, figures, test metrics, missing seeds, and owner-specific requests. The generated snapshot folder printed by the command contains individual PNG/PDF figures, CSVs, and protocol warnings. Missing data stays missing; earlier console logs and Model D's supplied historical aggregate are identified separately from original runs.
+
+When anyone sends additional results, place the ZIP in `team_results/` and run the **same command again**. It rebuilds the report, preserves previous snapshots, and never retrains models or overwrites input files. Prefer original run ZIPs; overlapping raw/exported cohorts are not counted twice. Different protocol variants stay separate.
+
+Fig. 10 runs automatically when the prepared dataset and both seed-42 checkpoints (supervised 10% and SimCLR pretraining, each with protocol.json) are available in the archives. Otherwise it reports what is missing. To skip checkpoint inference:
+
+```bash
+python scripts/generate_team_report.py --skip-representation
+```
+
+For an interactive entry point, open [team_report.ipynb](team_report.ipynb) and Run All. It calls the same script.
+
+The original `scripts/report_figures.py` remains available for individual raw-run plots.
 
 ### Final checklist
 

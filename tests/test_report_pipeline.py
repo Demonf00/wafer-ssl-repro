@@ -85,3 +85,61 @@ def test_prior_series_excludes_only_prior_and_u_identity():
              "run_config":{**base["run_config"],"prior_mode":"uniform"},"unlabeled_ids_hash":"second"}
     a,b=report.protocol_keys(base),report.protocol_keys(shifted)
     assert a[0]!=b[0] and a[3]==b[3]
+
+
+def test_team_report_refresh_mixed_archives(tmp_path, monkeypatch):
+    import io
+    import sys
+    monkeypatch.syspath_prepend(str(ROOT/"scripts"))
+    import generate_team_report as team
+    root=tmp_path/"runs"
+    fixture_runs(root)
+    for p in root.rglob("history.json"):
+        h=json.loads(p.read_text())
+        p.write_text(json.dumps([dict(h[0],epoch=i) for i in range(1,31)]))
+    for p in root.rglob("protocol.json"):
+        proto=json.loads(p.read_text())
+        proto["method"]="supervised"
+        proto["backbone"]="resnet18"
+        proto["unlabeled_source"]="none"
+        proto.pop("controlled_prior")
+        p.write_text(json.dumps(proto))
+    team_dir=tmp_path/"team_results"
+    team_dir.mkdir()
+    exported=tmp_path/"exported"
+    report.main(["--runs",str(root),"--output",str(exported)])
+    with zipfile.ZipFile(team_dir/"model_A.zip","w") as z:
+        for p in exported.rglob("*"):
+            if p.suffix in (".csv",".json"):z.write(p,p.relative_to(exported))
+    c=tmp_path/"c"
+    fixture_runs(c)
+    for p in c.rglob("history.json"):
+        h=json.loads(p.read_text())
+        p.write_text(json.dumps([dict(h[0],epoch=i) for i in range(1,31)]))
+    def put_zip(name,seeds):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,"w") as inner:
+            for seed in seeds:
+                for p in (c/f"dualhead-seed{seed}").glob("*.json"):
+                    inner.write(p,p.relative_to(c))
+        with zipfile.ZipFile(team_dir/name,"w") as z:z.writestr("nested/results.zip",buf.getvalue())
+    put_zip("C_first.zip",[42])
+    output=tmp_path/"report"
+    args=["--team-results",str(team_dir),"--output",str(output),
+          "--data-dir",str(tmp_path/"missing_data"),"--skip-representation"]
+    first=team.main(args)
+    inv=pd.read_csv(first/"experiment_inventory.csv")
+    assert inv[(inv.model=="A")&(inv.condition=="10%")].status.iloc[0]=="Complete"
+    assert inv[(inv.model=="C")&(inv.condition=="10% matched")].status.iloc[0]=="Partial"
+    assert inv[(inv.model=="C")&(inv.condition=="10% matched")].missing_seeds.iloc[0]=="123,456"
+    assert (output/"Team_Report.pdf").read_bytes()[:4]==b"%PDF"
+    put_zip("C_remaining.zip",[123,456])
+    put_zip("C_duplicate.zip",[42])
+    second=team.main(args)
+    inv=pd.read_csv(second/"experiment_inventory.csv")
+    c_row=inv[(inv.model=="C")&(inv.condition=="10% matched")].iloc[0]
+    assert c_row.status=="Complete" and c_row.n==3
+    assert first.is_dir() and second!=first
+    assert (output/"latest.txt").read_text().strip()==str(second.relative_to(output))
+    assert (second/"fig5_prior_shift.png").is_file()
+    assert "Duplicate input ignored" in (second/"warnings.txt").read_text()
