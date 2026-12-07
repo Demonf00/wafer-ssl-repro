@@ -37,9 +37,17 @@ def scan(z, source, out):
         def read(s):
             k=root+'/'+s if root!='.' else s
             return json.loads(z.read(k)) if k in ns else None
-        p=read('protocol.json');h=read('history.json');m=read('test_metrics.json')
-        if not p or not h or p.get('method') not in METHODS or p.get('completed') is False or (p.get('run_config') and not p.get('completed')): continue
-        if p['method']!='simclr-pretrain' and not m: continue
+        try:
+            p=read('protocol.json');h=read('history.json');m=read('test_metrics.json')
+        except Exception as e:
+            out['errors'].append(f'{source}!{root}: invalid JSON: {e}')
+            continue
+        if not p or not h or p.get('method') not in METHODS or p.get('completed') is False or (p.get('run_config') and not p.get('completed')):
+            out['errors'].append(f'{source}!{root}: missing protocol/history, unsupported method or incomplete run')
+            continue
+        if p['method']!='simclr-pretrain' and not m:
+            out['errors'].append(f'{source}!{root}: missing test_metrics.json')
+            continue
         if len(h)!=30 or [x.get('epoch') for x in h]!=list(range(1,31)):
             out['errors'].append(f'{source}!{root}: expected 30 consecutive epochs; excluded from standard experiment inventory')
             continue
@@ -54,8 +62,6 @@ def scan(z, source, out):
         row['variant']=protocol_keys(p)[0]
         row['data_seed']=p.get('data_seed')
         row['run_path']=root
-        if row['checkpoint'] and seed==42 and (a,c) in [('A','10%'),('D','pretrain')]:
-            out['checkpoint_refs'].append((a,source,root,row['variant']))
         if m and (np.asarray(m['confusion_matrix']).shape != (9,9) or np.asarray(m['confusion_matrix']).sum()!=p.get('test_size')):
             out['errors'].append(f'{source}!{root}: invalid confusion matrix / test size')
             continue
@@ -64,8 +70,10 @@ def scan(z, source, out):
             per=[dict(model=a,condition=c,seed=seed,**{'class':k},f1=rep[k]['f1-score'],recall=rep[k]['recall'],precision=rep[k]['precision'],support=rep[k]['support']) for k in CLASSES]
             cm=m['confusion_matrix']
         else: per=[];cm=None
-        hist=[dict(model=a,condition=c,seed=seed,epoch=x['epoch'],**{'train.'+k:v for k,v in x['train'].items() if isinstance(v,(int,float))},**{'val.'+k:v for k,v in x['val'].items() if isinstance(v,(int,float))},**{f'pseudo.{k}.{cls}':values[i] for k,values in x['train'].get('pseudo_diagnostics',{}).items() for i,cls in enumerate(CLASSES)}) for x in h]
+        hist=[dict(model=a,condition=c,seed=seed,epoch=x['epoch'],**{'train.'+k:v for k,v in x['train'].items() if isinstance(v,(int,float))},**{'val.'+k:v for k,v in x.get('val',{}).items() if isinstance(v,(int,float))},**{f'pseudo.{k}.{cls}':values[i] for k,values in x['train'].get('pseudo_diagnostics',{}).items() for i,cls in enumerate(CLASSES)}) for x in h]
         out['raw'].append(dict(row=row,per=per,hist=hist,cm=cm))
+        if row['checkpoint'] and seed==42 and (a,c) in [('A','10%'),('D','pretrain')]:
+            out['checkpoint_refs'].append((a,source,root,row['variant']))
     # Exported reports also contain actual per-seed metrics and history.
     for n in names:
         if Path(n).name!='runs.csv':continue
@@ -92,6 +100,10 @@ def scan(z, source, out):
                     out['errors'].append(f'{source}: excluded non-standard epoch count for {gid} seed {rr.seed}')
                     continue
                 row.update(model=a,condition=c,source=source,artifact='exported per-seed CSV',checkpoint=False,variant=protocol_keys(p)[0] if p else 'export-'+str(gid),steps=(p.get('run_config') or {}).get('steps_per_epoch'),split_hashes=p.get('split_hashes'),label_hash=p.get('label_hash'),labeled_ids_hash=p.get('labeled_ids_hash'));rows.append(row)
+            if not rows:continue
+            if len(rows)!=len(g) or len({row['variant'] for row in rows})!=1:
+                out['errors'].append(f'{source}: inconsistent exported cohort {gid}; excluded rather than mixing pooled matrices')
+                continue
             pc=per[per.group==gid].copy() if not per.empty else pd.DataFrame();hh=hist[hist.group==gid].copy() if not hist.empty else pd.DataFrame()
             for f in (pc,hh):f['model']=a;f['condition']=c
             cm=csv('confusion_counts_'+str(gid)+'.csv'); mat=cm.iloc[:,1:].values.tolist() if not cm.empty else None
@@ -258,7 +270,8 @@ def budget_plot(df):
         for b in ['1%','5%','10%','25%','100%']:
             c=b+' matched' if a in 'BC' and b!='100%' else b;g=df[(df.model==a)&(df.condition==c)&df.macro_f1_mean.notna()]
             for _,r in g.iterrows():ax.errorbar(int(b[:-1]),r.macro_f1_mean,yerr=r.macro_f1_std if pd.notna(r.macro_f1_std) else None,fmt='o',color=COLORS[a],capsize=3,label=a+' '+b)
-    ax.set_xscale('log');ax.set_xticks([1,5,10,25,100],['1%','5%','10%','25%','100%']);ax.set_ylabel('Macro-F1');ax.set_xlabel('Labeled training budget');ax.set_title('Fig. 7 | Available label-budget conditions (descriptive)');if ax.get_legend_handles_labels()[0]:ax.legend(ncol=2,fontsize=8)
+    ax.set_xscale('log');ax.set_xticks([1,5,10,25,100],['1%','5%','10%','25%','100%']);ax.set_ylabel('Macro-F1');ax.set_xlabel('Labeled training budget');ax.set_title('Fig. 7 | Available label-budget conditions (descriptive)')
+    if ax.get_legend_handles_labels()[0]:ax.legend(ncol=2,fontsize=8)
     ax.grid(alpha=.18);fig.tight_layout();return fig
 
 def prior_plot(df):
@@ -457,7 +470,7 @@ def main(argv=None):
     rep,rep_note=representation(folder,args.data_dir.resolve(),out,scan_result,args.skip_representation)
     warning_lines=scan_result['errors']+warnings
     for (a,c,v),g in details.items():
-        if not all(q.get('fingerprinted') for q in g['rows']):
+        if not all(q.get('fingerprinted') is True or str(q.get('fingerprinted')).lower()=='true' for q in g['rows']):
             warning_lines.append(f'{a} {c} [{v[:10]}]: legacy/unknown dataset identity; do not treat as a verified matched comparison.')
     if len(summary[(summary.model=='D')&(summary.condition=='100%')])>0:
         for _,x in summary[(summary.model=='D')&(summary.condition=='100%')].iterrows():
