@@ -187,3 +187,36 @@ def test_fixmatch_drive_export_windows_paths_and_plot_only(tmp_path,monkeypatch)
     assert any("invalid JSON" in e for e in audit["errors"])
     assert any(k[:2]==("B","10% matched") for k in details)
     assert len(team.CONDITIONS)==11
+
+
+def test_team_report_routes_legacy_matched_and_preserves_real_u(tmp_path,monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT/"scripts"))
+    import generate_team_report as team
+    base=dict(method="fixmatch",label_fraction=.10000000000000002,
+              unlabeled_source=" Controlled ",controlled_prior={"mode":"Matched"})
+    assert team.condition(base)=="10% matched"
+    assert team.condition(dict(base,controlled_prior={"prior_mode":"matched"}))=="10% matched"
+    assert team.condition(dict(base,controlled_prior={}),"fixmatch_matched/seed42")=="10% matched (declared)"
+    assert team.condition(dict(base,unlabeled_source="real"),"fixmatch_matched/seed42")=="10% real U"
+    assert team.condition(dict(base,controlled_prior={"mode":"uniform"}),"fixmatch_matched/seed42")=="10% uniform"
+    root=tmp_path/"source";fixture_runs(root)
+    for p in root.rglob("protocol.json"):
+        proto=json.loads(p.read_text())
+        proto.update(method="fixmatch",backbone="resnet18",unlabeled_source="real")
+        proto.pop("controlled_prior")
+        p.write_text(json.dumps(proto))
+    for p in root.rglob("history.json"):
+        h=json.loads(p.read_text())
+        p.write_text(json.dumps([dict(h[0],epoch=i) for i in range(1,31)]))
+    folder=tmp_path/"team_results";folder.mkdir()
+    with zipfile.ZipFile(folder/"fixmatch_matched.zip","w") as z:
+        for p in root.rglob("*.json"):z.write(p,"fixmatch_matched/fixmatch-10pct/"+p.relative_to(root).as_posix())
+    audit=team.load(folder)
+    s,details,runs,warnings=team.summarize(audit)
+    assert len(audit["raw"])==3
+    assert s[(s.model=="B")&(s.condition=="10% real U")].iloc[0].status=="Complete"
+    assert s[(s.model=="B")&(s.condition=="10% matched")].iloc[0].status=="Review protocol"
+    assert len(runs)==3 and any(k[:2]==("B","10% real U") for k in details)
+    inv=team.missing_inventory(s)
+    assert "no re-upload" in inv[(inv.model=="B")&(inv.condition=="10% matched")].iloc[0].needed
+    assert not team.report_condition("B","10% reversed")
