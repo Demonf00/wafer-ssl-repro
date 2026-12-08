@@ -12,7 +12,7 @@ RARE=['Near-full','Donut','Random']
 METHODS={'supervised':'A','fixmatch':'B','dualhead':'C','simclr-finetune':'D','simclr-pretrain':'D','dinov2':'E'}
 METRICS=['macro_f1','balanced_accuracy','accuracy','macro_precision','macro_recall','defect_macro_f1','rare_macro_f1','rare_macro_recall','labeled_samples_seen','elapsed_seconds','total_elapsed_seconds']
 TARGET={42,123,456}
-CONDITIONS=[('A','10%'),('A','100%'),('B','10% matched'),('B','100%'),('C','10% matched'),('C','100%'),('D','10%'),('D','100%'),('D','pretrain'),('E','10%'),('E','100%')]
+CONDITIONS=[('A','10%'),('A','100%'),('B','10%'),('B','100%'),('C','10%'),('C','100%'),('D','10%'),('D','100%'),('D','pretrain'),('E','10%'),('E','100%')]
 NAMES={'A':'Supervised','B':'FixMatch','C':'Dual-Head','D':'SimCLR','E':'DINOv2'}
 
 def condition(p, path=''):
@@ -35,10 +35,23 @@ def condition(p, path=''):
             return f+' matched (declared)'
     return f+' prior unknown'
 
+SSL_10_CONDITIONS=('10% matched','10% real U','10% prior unknown','10% matched (declared)')
+
+def slot(a,c):
+    return '10%' if a in 'BC' and c in SSL_10_CONDITIONS else c
+
 def report_condition(a,c):
-    # Retain non-shift 10% SSL variants as separate evidence; never count a
-    # real/unknown/declared prior as verified matched coverage.
-    return (a,c) in CONDITIONS or (a in 'BC' and c in ('10% real U','10% prior unknown','10% matched (declared)'))
+    return (a,slot(a,c)) in CONDITIONS and not (a in 'BC' and c=='10%')
+
+def u_protocol(a,c):
+    if a in 'BC':
+        return {'10% matched':'Matched controlled U','10% real U':'Real U',
+                '10% prior unknown':'Unknown prior','10% matched (declared)':'Matched (declared)',
+                '100%':'Real U (check protocol)'}.get(c,'Not received')
+    if a=='D' and c=='pretrain':return 'Real U'
+    if a=='D':return 'SimCLR pretrained'
+    if a=='E':return 'External pretrained'
+    return 'None'
 
 # Google Drive exports, Windows archives and nested ZIPs use different path separators.
 class Archive:
@@ -259,17 +272,17 @@ def summarize(out):
         for m,(mean,sd) in metrics.items():rec[m+'_mean']=mean;rec[m+'_std']=sd
         records.append(rec)
     for a,c in CONDITIONS:
-        if not any(r['model']==a and r['condition']==c for r in records):
-            alternatives=[r for r in records if r['model']==a and a in 'BC' and c=='10% matched' and r['condition'] in ('10% real U','10% prior unknown','10% matched (declared)')]
-            if alternatives:
-                records.append(dict(model=a,condition=c,n=0,seeds='',status='Review protocol',evidence='Parsed 10% runs under '+', '.join(sorted({r['condition'] for r in alternatives})),source='; '.join(sorted({r['source'] for r in alternatives})),device='',variant='missing',checkpoint='Not verified'))
-                continue
-            records.append(dict(model=a,condition=c,n=0,seeds='',status='Plots only' if any(q['model']==a and q['condition']==c for q in out['supplied']) else 'Log only' if (a,c)==('B','10% matched') else 'Missing',evidence='supplied PNGs; seed coverage unverified' if any(q['model']==a and q['condition']==c for q in out['supplied']) else 'seed 42 console log' if (a,c)==('B','10% matched') else 'Not received',source='; '.join(sorted({q['source'].split('!')[0] for q in out['supplied'] if q['model']==a and q['condition']==c})),device='',variant='missing',checkpoint='Not received'))
+        if not any(r['model']==a and slot(a,r['condition'])==c for r in records):
+            supplied=[q for q in out['supplied'] if q['model']==a and slot(a,q['condition'])==c]
+            log_only=(a,c)==('B','10%')
+            records.append(dict(model=a,condition=c,n=0,seeds='',status='Plots only' if supplied else 'Log only' if log_only else 'Missing',
+                evidence='supplied PNGs; seed coverage unverified' if supplied else 'seed 42 console log' if log_only else 'Not received',
+                source='; '.join(sorted({q['source'].split('!')[0] for q in supplied})),device='',variant='missing',checkpoint='Not received'))
     df=pd.DataFrame(records)
     for m in METRICS:
         for suffix in ('_mean','_std'):
             if m+suffix not in df:df[m+suffix]=np.nan
-    df['order']=[CONDITIONS.index((a,c)) if (a,c) in CONDITIONS else 99 for a,c in zip(df.model,df.condition)];df=df.sort_values(['order','variant']).reset_index(drop=True);df['display']=df.model+' '+df.condition
+    df['budget']=[slot(a,c) for a,c in zip(df.model,df.condition)];df['u_protocol']=[u_protocol(a,c) if v!='missing' else 'Not verified' for a,c,v in zip(df.model,df.condition,df.variant)];df['order']=[CONDITIONS.index((a,c)) if (a,c) in CONDITIONS else 99 for a,c in zip(df.model,df.budget)];df=df.sort_values(['order','variant']).reset_index(drop=True);df['display']=df.model+' '+df.condition
     return df,details,pd.DataFrame(runs),warnings
 
 
@@ -288,20 +301,21 @@ def dataset_plot(out):
     fig,ax=plt.subplots(figsize=(9,3.5));d[['train','val','test']].plot.bar(ax=ax,color=['#355b8c','#8bb9bc','#d4a765'],width=.75);ax.set_yscale('log');ax.set_ylabel('Wafer count (log scale)');ax.set_xlabel('');ax.tick_params(axis='x',rotation=25);ax.set_title('Dataset class imbalance and shared split');fig.tight_layout();return fig
 
 def main_plot(df):
-    base=df[df.condition.isin(['10%','10% matched','100%','10% real U','10% prior unknown','10% matched (declared)'])];fig,axes=plt.subplots(1,3,figsize=(12,4.5),sharey=True)
+    base=df[df.budget.isin(['10%','100%'])];fig,axes=plt.subplots(1,3,figsize=(12,4.5),sharey=True)
     for ax,m,title in zip(axes,['macro_f1','balanced_accuracy','rare_macro_f1'],['Macro-F1','Balanced accuracy','Rare-class macro-F1']):
         for i,a in enumerate(NAMES):
             for j,b in enumerate(['10%','100%']):
-                cond='10% matched' if b=='10%' and a in 'BC' else b;g=base[(base.model==a)&(base.condition==cond)];y=i+(j-.5)*.29
-                g=g[g[m+'_mean'].notna()]
-                alternative=False
-                if g.empty and b=='10%' and a in 'BC':
-                    g=base[(base.model==a)&base.condition.isin(['10% real U','10% prior unknown','10% matched (declared)']) & base[m+'_mean'].notna()];alternative=True
+                g=base[(base.model==a)&(base.budget==b)&base[m+'_mean'].notna()];y=i+(j-.5)*.29
                 if len(g)==1:
-                    r=g.iloc[0];v=r[m+'_mean'];sd=r.get(m+'_std');ax.barh(y,v,height=.24,color=COLORS[a],alpha=.45 if j==0 else .95,xerr=sd if pd.notna(sd) else None,capsize=2);ax.text(min(v+.025,.99),y,f'{v:.3f} (n={int(r.n)})'+(' *' if alternative else ''),va='center',fontsize=8)
-                else:ax.text(.02,y,'Missing' if len(g)==0 else 'Variants',va='center',fontsize=8,color='#777')
+                    r=g.iloc[0];v=r[m+'_mean'];sd=r.get(m+'_std')
+                    ax.barh(y,v,height=.24,color=COLORS[a],alpha=.45 if j==0 else .95,xerr=sd if pd.notna(sd) else None,capsize=2)
+                    ax.text(min(v+.025,.99),y,f'{v:.3f} (n={int(r.n)})',va='center',fontsize=8)
+                else:ax.text(.02,y,'Missing' if len(g)==0 else 'Variants (see Fig. 7)',va='center',fontsize=8,color='#777')
         ax.set_xlim(0,1.28);ax.set_title(title);ax.set_xlabel('Score');ax.grid(axis='x',alpha=.18)
-    axes[0].set_yticks(range(5),[f'{a} {NAMES[a]}' for a in NAMES]);axes[0].invert_yaxis();fig.suptitle('Fig. 2 | Provisional model comparison — mean ± sample SD');fig.text(.5,.015,'Light = 10%; dark = 100%. * = 10% SSL variant, not verified matched. n = available seeds or reported count. See inventory.',ha='center',fontsize=9);fig.tight_layout(rect=[0,.05,1,.93]);return fig
+    axes[0].set_yticks(range(5),[f'{a} {NAMES[a]}' for a in NAMES]);axes[0].invert_yaxis()
+    fig.suptitle('Fig. 2 | Provisional model comparison — mean ± sample SD')
+    fig.text(.5,.015,'Light = 10%; dark = 100%. U protocols differ (see coverage and Fig. 5); comparisons are descriptive.',ha='center',fontsize=9)
+    fig.tight_layout(rect=[0,.05,1,.93]);return fig
 
 def perclass_plot(details,df):
     items=[]
@@ -362,25 +376,24 @@ def budget_plot(df):
     fig,ax=plt.subplots(figsize=(8,3.2))
     for a in NAMES:
         for b in ['1%','5%','10%','25%','100%']:
-            c=b+' matched' if a in 'BC' and b!='100%' else b;g=df[(df.model==a)&(df.condition==c)&df.macro_f1_mean.notna()]
-            for _,r in g.iterrows():ax.errorbar(int(b[:-1]),r.macro_f1_mean,yerr=r.macro_f1_std if pd.notna(r.macro_f1_std) else None,fmt='o',color=COLORS[a],capsize=3,label=a+' '+b)
+            g=df[(df.model==a)&(df.budget==b)&df.macro_f1_mean.notna()]
+            for _,r in g.iterrows():ax.errorbar(int(b[:-1]),r.macro_f1_mean,yerr=r.macro_f1_std if pd.notna(r.macro_f1_std) else None,fmt='o',color=COLORS[a],capsize=3,label=a+' '+r.condition+' ['+str(r.variant)[:6]+']')
     ax.set_xscale('log');ax.set_xticks([1,5,10,25,100],['1%','5%','10%','25%','100%']);ax.set_ylabel('Macro-F1');ax.set_xlabel('Labeled training budget');ax.set_title('Fig. 7 | Available label-budget conditions (descriptive)')
     if ax.get_legend_handles_labels()[0]:ax.legend(ncol=2,fontsize=8)
     ax.grid(alpha=.18);fig.tight_layout();return fig
 
-def matched_plot(df):
+def ssl_plot(df):
     fig,axes=plt.subplots(1,2,figsize=(9,3.7))
     for ax,metric in zip(axes,['macro_f1','rare_macro_f1']):
         for i,a in enumerate('ABC'):
-            c='10% matched' if a in 'BC' else '10%'
-            g=df[(df.model==a)&(df.condition==c)&df[metric+'_mean'].notna()]
+            g=df[(df.model==a)&(df.budget=='10%')&df[metric+'_mean'].notna()]
             if g.empty:ax.text(i,.06,'Missing',ha='center',fontsize=9)
             for j,(_,r) in enumerate(g.iterrows()):
                 offset=(j-(len(g)-1)/2)*.12
                 ax.errorbar(i+offset,r[metric+'_mean'],yerr=r[metric+'_std'] if pd.notna(r[metric+'_std']) else None,fmt='o',color=COLORS[a],capsize=4)
-        ax.set_xticks(range(3),['Supervised','FixMatch','Dual-Head']);ax.set_ylim(0,1.04)
+        ax.set_xticks(range(3),[NAMES[a]+'\n'+(' / '.join(sorted(set(df[(df.model==a)&(df.budget=='10%')&df[metric+'_mean'].notna()].u_protocol))) or 'Not received') for a in 'ABC']);ax.set_ylim(0,1.04)
         ax.set_ylabel(metric.replace('_',' '));ax.grid(alpha=.2)
-    fig.suptitle('Fig. 5 | 10% labeled: supervised baseline vs. matched SSL (descriptive)')
+    fig.suptitle('Fig. 5 | 10% labeled: supervised baseline vs. SSL (different U protocols; descriptive)')
     fig.tight_layout();return fig
 
 # ---------------------------------------------------------------------------
@@ -400,42 +413,38 @@ ROOT=Path(__file__).resolve().parents[1]
 OWNERS={'A':'Bao','B':'Susan','C':'Gao','D':'Fred','E':'Owner TBD'}
 
 def coverage_counts(summary):
-    """Separate received numerical data from exact planned-protocol coverage."""
-    strict=received=summary_only=0
+    complete=summary_only=0
     for a,c in CONDITIONS:
-        same=summary[(summary.model==a)&(summary.condition==c)]
-        verified=bool((same.status=='Complete').any())
-        strict+=verified
-        if a in 'BC' and c=='10% matched':
-            candidates=summary[(summary.model==a)&summary.condition.isin(
-                ['10% matched','10% real U','10% prior unknown','10% matched (declared)'])]
-        else:
-            candidates=same
-        has_data=bool((candidates.status=='Complete').any())
-        received+=has_data
+        same=summary[(summary.model==a)&(summary.budget==c)]
+        has_data=bool((same.status=='Complete').any())
+        complete+=has_data
         summary_only+=not has_data and bool((same.status=='Summary only').any())
-    return int(received),int(strict),int(summary_only)
+    return int(complete),int(summary_only)
 
 def missing_inventory(summary):
     rows=[]
-    for a,c in list(CONDITIONS)+[(a,c) for a,c in summary[['model','condition']].drop_duplicates().itertuples(index=False,name=None) if (a,c) not in CONDITIONS]:
-        matches=summary[(summary.model==a)&(summary.condition==c)]
+    for a,c in CONDITIONS:
+        matches=summary[(summary.model==a)&(summary.budget==c)]
+        # A complete variant satisfies the slot. Other variants remain in the
+        # summary and figures, but do not create new required missing seeds.
+        complete=matches[matches.status=='Complete']
         for _,x in matches.iterrows():
             seeds=set(int(s) for s in str(x.seeds).split(',') if s.isdigit())
             missing=sorted(TARGET-seeds)
             status=x.status
             needed='None for target seed coverage'
-            if missing:
+            if not complete.empty and status!='Complete':
+                missing=[];status='Optional variant';needed='None for target seed coverage'
+            elif missing:
                 needed='Provide original protocol/history/test metrics for seeds '+', '.join(map(str,missing))
                 if status=='Summary only':needed='Provide original three-seed artifacts to verify reported summary'
-                if status=='Review protocol':needed='10% runs already parsed; check actual unlabeled_source and prior_mode (see run_routing.csv), no re-upload required.'
             if a=='A' and c=='10%' and x.checkpoint!='seed 42 present':
                 needed+='; seed-42 best.pt + protocol for Fig. 10'
             if a=='D' and c=='pretrain' and x.checkpoint!='seed 42 present':
                 needed+='; seed-42 pretraining best.pt + protocol for Fig. 10'
             if x.evidence=='exported per-seed CSV':needed+='; raw folders preferred for reproducibility'
             if a=='E' and status=='Missing':needed+='; identify seed and labeled budget of earlier log'
-            rows.append(dict(owner=OWNERS[a],model=a,condition=c,variant=str(x.variant)[:16],
+            rows.append(dict(owner=OWNERS[a],model=a,condition=x.condition,budget=c,u_protocol=x.u_protocol,variant=str(x.variant)[:16],
                              status=status,n=int(x.n),received_seeds=str(x.seeds),missing_seeds=','.join(map(str,missing)),
                              evidence=x.evidence,source=x.source,needed=needed))
     return pd.DataFrame(rows)
@@ -657,7 +666,7 @@ def write_model_reports(master,out,summary,details,scan_result):
             def emit(name,fig):
                 master.savefig(fig,bbox_inches='tight')
                 figure_page(pdf,directory,name,fig)
-            cover=rows[['condition','status','n','seeds','variant']].copy()
+            cover=rows[['budget','u_protocol','status','n','seeds','variant']].copy()
             cover['variant']=cover.variant.str[:10]
             emit('coverage',table_page(f'Model {a} — {NAMES[a]} | Experiment coverage',cover,
                                         'Seed counts come from artifacts or explicitly labeled historical summaries, not supplied PNGs.'))
@@ -697,11 +706,11 @@ def main(argv=None):
     summary,details,runs,warnings=summarize(scan_result)
     inventory=missing_inventory(summary)
     if args.audit_only:
-        received,complete,summary_only=coverage_counts(summary)
-        print(f'Data received (three seeds): {received}/{len(CONDITIONS)}; exact planned protocol: {complete}/{len(CONDITIONS)}; protocol review: {received-complete}')
+        complete,summary_only=coverage_counts(summary)
+        print(f'Complete experiment groups: {complete}/{len(CONDITIONS)}; summary only: {summary_only}')
         print('\nParsed SSL run routing:')
         print(routing[routing.model.isin(['B','C'])][['source','seed','label_fraction','unlabeled_source','prior_mode','condition','included']].to_string(index=False))
-        print(inventory[['model','condition','status','received_seeds','missing_seeds']].to_string(index=False))
+        print(inventory[['model','budget','u_protocol','status','received_seeds','missing_seeds']].to_string(index=False))
         for message in scan_result['errors']+warnings:print('WARNING:',message)
         return out
     inventory.to_csv(out/'experiment_inventory.csv',index=False)
@@ -732,19 +741,19 @@ def main(argv=None):
             if pd.notna(exposure):warning_lines.append(f'D 100% [{str(x.variant)[:10]}]: {exposure:,.0f} labeled sample exposures per seed; compare against fixed-step schedule before making claims.')
     warning_lines.extend(['The same test set is reused across training seeds; seed SD is not a confidence interval.',
         'Distinct protocol variants are not pooled. Hardware, unlabeled-source and training schedule differences confound descriptive comparisons.',
-        'Matched controlled U is required at 10%; other parsed 10% SSL variants are shown separately and do not count toward matched coverage. 100% SSL uses real U. DINOv2 uses external pretraining; Dual-Head is a prototype.',
+        'Real U and matched controlled U are accepted for 10% SSL. Their protocol differences are reported, not treated as missing data. 100% SSL generally uses real U. DINOv2 uses external pretraining; Dual-Head is a prototype.',
         'Summary-only D values and historical console logs are not original per-seed artifacts; raw archives supersede the D snapshot.',
         'Supplied plot images are included as illustrations only. A plots-only ZIP cannot establish seeds, mean/SD or numerical comparisons.'])
     (out/'warnings.txt').write_text('\n'.join(warning_lines)+'\n',encoding='utf8')
     # Report progress derives from current input rather than a hard-coded snapshot.
-    received,complete,summary_only=coverage_counts(summary)
+    complete,summary_only=coverage_counts(summary)
     pdf_path=out/'Team_Report.pdf'
     with PdfPages(pdf_path) as pdf:
         fig=text_page('WM-811K | Team experiment report',[
             'Generated: '+datetime.now().isoformat(timespec='seconds'),
-            'Research question: Does unlabeled wafer data improve rare-defect classification at a fixed labeled budget, under the matched-prior protocol?',
-            f'Data received: {received}/{len(CONDITIONS)} planned model/budget slots have all three seeds in a single artifact-backed group (including protocol variants).',
-            f'Exact planned protocol: {complete}/{len(CONDITIONS)} conditions complete; {received-complete} received slots need protocol review; {summary_only} additional slots have summary-only evidence.',
+            'Research question: Does unlabeled wafer data improve rare-defect classification at a fixed labeled budget under the observed training protocols?',
+            f'Complete experiment groups: {complete}/{len(CONDITIONS)}. Each model/budget slot requires three seeds in one artifact-backed group; {summary_only} additional slots have summary-only evidence.',
+            'Real U and matched controlled U are accepted and labeled separately. Protocol differences limit attribution of performance differences.',
             'Target seeds: 42, 123, 456. Missing means not received or not verifiable, not necessarily not trained.',
             'Input archives: '+(', '.join(p.name for p in sorted(folder.glob('*.zip'))) or 'None'),
             'Read the experiment inventory for exact missing seeds and owner actions. No blank metric is imputed.',
@@ -752,7 +761,7 @@ def main(argv=None):
             'Fig. 10: '+rep_note,
             'Full provenance, warning messages, CSVs and individual PNG/PDF figures are in the same snapshot folder.'])
         pdf.savefig(fig);plt.close(fig)
-        display_table=inventory[['owner','model','condition','variant','status','received_seeds','missing_seeds']].rename(columns={'received_seeds':'Received','missing_seeds':'Missing'})
+        display_table=inventory[['owner','model','budget','u_protocol','status','received_seeds','missing_seeds']].rename(columns={'received_seeds':'Received','missing_seeds':'Missing'})
         for start in range(0,len(display_table),18):
             fig=table_page('Experiment coverage — missing seeds by model',display_table.iloc[start:start+18], 'Complete means target seed coverage, not proof all protocols are comparable.')
             pdf.savefig(fig,bbox_inches='tight');plt.close(fig)
@@ -772,7 +781,7 @@ def main(argv=None):
             pdf.savefig(fig,bbox_inches='tight');plt.close(fig)
         for name,make in [
             ('fig2_comparison',lambda:main_plot(summary)),('fig3_perclass',lambda:perclass_plot(details,summary)),
-            ('fig4_confusion',lambda:confusion_plot(details)),('fig5_matched_ssl',lambda:matched_plot(summary)),
+            ('fig4_confusion',lambda:confusion_plot(details)),('fig5_ssl_comparison',lambda:ssl_plot(summary)),
             ('fig6_learning',lambda:learning_plot(details)),('fig7_budget',lambda:budget_plot(summary)),
             ('fig8_compute',lambda:cost_plot(summary)),('fig9_acceptance',lambda:acceptance_plot(details))]:
             figure_page(pdf,out,name,make())
@@ -808,8 +817,7 @@ def main(argv=None):
     (output/'latest.txt').write_text(str(out.relative_to(output))+'\n',encoding='utf8')
     print(f'Wrote report: {output/"Team_Report.pdf"}')
     print(f'Full snapshot: {out}')
-    print(f'Data received (three seeds): {received}/{len(CONDITIONS)}')
-    print(f'Exact planned protocol: {complete}/{len(CONDITIONS)}; protocol review: {received-complete}; summary only: {summary_only}')
+    print(f'Complete experiment groups: {complete}/{len(CONDITIONS)}; summary only: {summary_only}')
     return out
 
 if __name__=='__main__':
