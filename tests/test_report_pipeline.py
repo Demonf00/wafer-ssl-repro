@@ -141,5 +141,49 @@ def test_team_report_refresh_mixed_archives(tmp_path, monkeypatch):
     assert c_row.status=="Complete" and c_row.n==3
     assert first.is_dir() and second!=first
     assert (output/"latest.txt").read_text().strip()==str(second.relative_to(output))
-    assert (second/"fig5_prior_shift.png").is_file()
+    assert (second/"fig5_matched_ssl.png").is_file()
+    assert (output/"models/model_C/Model_C_Report.pdf").is_file()
+    assert not inv.condition.str.contains("uniform|reversed").any()
+    assert (output/"archive_audit.csv").is_file()
     assert "Duplicate input ignored" in (second/"warnings.txt").read_text()
+
+
+def test_fixmatch_drive_export_windows_paths_and_plot_only(tmp_path,monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT/"scripts"))
+    import generate_team_report as team
+    import io
+    import matplotlib.pyplot as plt
+    root=tmp_path/"source"
+    fixture_runs(root)
+    for p in root.rglob("protocol.json"):
+        proto=json.loads(p.read_text())
+        proto["method"]="fixmatch"
+        proto["backbone"]="resnet18"
+        p.write_text(json.dumps(proto))
+    for p in root.rglob("history.json"):
+        h=json.loads(p.read_text())
+        p.write_text(json.dumps([dict(h[0],epoch=i) for i in range(1,31)]))
+    folder=tmp_path/"team_results";folder.mkdir()
+    png=io.BytesIO()
+    fig,ax=plt.subplots()
+    ax.plot([0,1],[1,0]);fig.savefig(png,format="png");plt.close(fig)
+    with zipfile.ZipFile(folder/"fixmatch_matched-20261208T021928Z-1-001.zip","w") as z:
+        z.writestr("fixmatch_matched/confusion_matrix.png",png.getvalue())
+    audit=team.load(folder)
+    s,_,_,_=team.summarize(audit)
+    b=s[(s.model=="B")&(s.condition=="10% matched")].iloc[0]
+    assert b.status=="Plots only" and b.n==0 and pd.isna(b.macro_f1_mean)
+    assert audit["archive_audit"][0]["status"]=="Plots only"
+    with zipfile.ZipFile(folder/"fixmatch_matched_raw.zip","w") as z:
+        for p in root.rglob("*.json"):
+            name="fixmatch_matched/fixmatch-10pct/"+p.relative_to(root).as_posix()
+            z.write(p,name.replace("/","\\"))
+        z.writestr("fixmatch_matched/fixmatch-10pct/bad/protocol.json","invalid json")
+    audit=team.load(folder)
+    s,details,_,_=team.summarize(audit)
+    b=s[(s.model=="B")&(s.condition=="10% matched")].iloc[0]
+    assert b.status=="Complete" and b.n==3
+    assert len(audit["raw"])==3 and len(audit["supplied"])==1
+    assert any("invalid JSON" in e for e in audit["errors"])
+    assert any(k[:2]==("B","10% matched") for k in details)
+    assert len(team.CONDITIONS)==11
