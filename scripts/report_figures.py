@@ -371,7 +371,7 @@ def dataset_overview(data_dir,out):
     ax.tick_params(axis="x",rotation=35)
     save(fig,out,"dataset_imbalance")
     fig,ax=plt.subplots(figsize=(10,3));ax.axis("off")
-    text=f"Labeled WM-811K: {len(y):,}\nTrain: {len(split['train']):,} | Validation: {len(split['val']):,} | Test: {len(split['test']):,}\n\n10% budget: labeled subset of train → unused train labels hidden for controlled U\n100% budget: all labeled train → real unlabeled U only for SSL\nValidation selects checkpoint; test evaluated once per run."
+    text=f"Labeled WM-811K: {len(y):,}\nTrain: {len(split['train']):,} | Validation: {len(split['val']):,} | Test: {len(split['test']):,}\n\n10% budget: labeled subset of train; SSL can use real U or controlled matched U\n100% budget: all labeled train; record the actual SSL unlabeled pool\nValidation selects checkpoint; test evaluated once per run."
     ax.text(.03,.5,text,va="center",fontsize=13,transform=ax.transAxes)
     save(fig,out,"dataset_protocol")
 
