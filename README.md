@@ -81,21 +81,9 @@ SimCLR automatically runs and reuses matching pretraining checkpoints. Defaults:
 
 **100% labeled means all labeled TRAIN examples are available, not validation/test data.** The default keeps the 200-step budget; if the team agrees to visit every labeled example each epoch, add `--full-pass` to the 100% commands only (much more compute). Do not mix schedules or change batch sizes without coordinating. At 100%, FixMatch/Dual-Head use real unlabeled data, not the controlled hidden-label pool used at 10%. SimCLR pretrains on 50,000 real unlabeled examples.
 
-### Step 3 — Susan and Gao only: prior-shift experiments
+### Step 3 — Scope: matched only
 
-The 10% runs above are the matched baseline. Run these separately after the baseline.
-
-```bash
-# Susan — FixMatch
-python scripts/run_report_experiments.py --profile shift --only fixmatch_uniform_10pct --execute
-python scripts/run_report_experiments.py --profile shift --only fixmatch_reversed_10pct --execute
-
-# Gao — Dual-Head
-python scripts/run_report_experiments.py --profile shift --only dualhead_uniform_10pct --execute
-python scripts/run_report_experiments.py --profile shift --only dualhead_reversed_10pct --execute
-```
-
-Check `duplicate_fraction` before interpreting prior-shift results. Optional scarcity/resampling experiments are in [the detailed guide](docs/FINAL_REPORT.md); prioritize Steps 1–6.
+The final team report requires 10% and 100% labeled runs, three seeds each, plus SimCLR pretraining. For FixMatch and Dual-Head, only the **10% matched** controlled-U condition is required. At 100% they use real U. Uniform and reversed are archived optional research extensions; **do not run or submit them for this report**.
 
 ### Step 4 — Results are saved automatically
 
@@ -145,8 +133,8 @@ ZIP your completed run folders from `runs/report/` (preserve the folder names). 
 | Member | Results to share |
 |---|---|
 | Bao | ResNet-18 10% + 100% |
-| Susan | FixMatch 10% + 100% + Uniform + Reversed |
-| Gao | Dual-Head 10% + 100% + Uniform + Reversed |
+| Susan | FixMatch 10% matched + 100% |
+| Gao | Dual-Head 10% matched + 100% |
 | Fred | SimCLR pretraining + 10% + 100% |
 | DINOv2 owner | DINOv2 10% + 100% |
 
@@ -160,7 +148,15 @@ Keep all team result ZIPs in `team_results/` (original filenames are fine; neste
 python scripts/generate_team_report.py
 ```
 
-Open **`reports/team_report/Team_Report.pdf`**. It includes the current experiment coverage, figures, test metrics, missing seeds, and owner-specific requests. The generated snapshot folder printed by the command contains individual PNG/PDF figures, CSVs, and protocol warnings. Missing data stays missing; earlier console logs and Model D's supplied historical aggregate are identified separately from original runs.
+Open **`reports/team_report/Team_Report.pdf`** for cross-model comparisons and all individual model sections. Standalone reports and PNG/PDF figures for A–E are under **`reports/team_report/models/model_A/`** through `model_E/`. The report requires 11 conditions (33 training stages) and excludes uniform/reversed. The generated snapshot folder printed by the command contains individual PNG/PDF figures, CSVs, and protocol warnings. Missing data stays missing; earlier console logs and Model D's supplied historical aggregate are identified separately from original runs.
+
+Google Drive exports with nested folders and Windows separators are supported. A ZIP containing only PNGs is included as supplied illustrations, not as verified seed metrics. If a ZIP seems unrecognized, run:
+
+```bash
+python scripts/generate_team_report.py --audit-only
+```
+
+Check the printed archive/run counts and warnings, or `reports/team_report/archive_audit.csv` and `warnings.txt` after full generation. Each numerical run needs the original protocol.json, history.json and test_metrics.json in the same seed folder (pretraining has no test metrics).
 
 When anyone sends additional results, place the ZIP in `team_results/` and run the **same command again**. It rebuilds the report, preserves previous snapshots, and never retrains models or overwrites input files. Prefer original run ZIPs; overlapping raw/exported cohorts are not counted twice. Different protocol variants stay separate.
 
@@ -177,7 +173,7 @@ The original `scripts/report_figures.py` remains available for individual raw-ru
 ### Final checklist
 
 - [ ] Run your assigned model: 10% and 100%, three seeds each.
-- [ ] FixMatch/Dual-Head only: Uniform and Reversed, three seeds each.
+- [ ] FixMatch/Dual-Head: 10% matched and 100% only.
 - [ ] Generate your own figures and check results.
 - [ ] Send your result ZIP and retain checkpoints.
 - [ ] Report owner: combine all ZIPs and generate final figures/tables.
@@ -188,16 +184,16 @@ The original `scripts/report_figures.py` remains available for individual raw-ru
 
 ## Research question
 
-How much can unlabeled wafer data improve classification of rare defects under severe class imbalance, and how sensitive are semi-supervised methods to mismatches in labeled/unlabeled class distributions?
+How much can unlabeled wafer data improve classification of rare defects under severe class imbalance, using matched controlled-U priors at 10% labeled and real U at 100% labeled?
 
 
 ## Testable hypothesis
 
 **H1 (benefit under matched priors):** At the same labeled budget, semi-supervised methods will improve minority-class macro-F1 over a supervised ResNet baseline when labeled and unlabeled class priors are matched.
 
-**H2 (sensitivity to prior shift):** The gain from FixMatch-style pseudo-labeling will decrease as the unlabeled class prior moves away from the labeled prior.
+**Optional future extension H2 (sensitivity to prior shift; not required in final report):** The gain from FixMatch-style pseudo-labeling will decrease as the unlabeled class prior moves away from the labeled prior.
 
-**H3 (imbalance-aware robustness):** An imbalance-aware method may retain a larger share of its matched-prior macro-F1 than standard FixMatch. **The current two-head prototype is not a published DHCNN reproduction**, so this hypothesis cannot be claimed as verified for the paper until the method is faithfully reproduced.
+**Optional future extension H3 (imbalance-aware robustness; not required in final report):** An imbalance-aware method may retain a larger share of its matched-prior macro-F1 than standard FixMatch. **The current two-head prototype is not a published DHCNN reproduction**, so this hypothesis cannot be claimed as verified for the paper until the method is faithfully reproduced.
 
 Test these using a fixed labeled budget and data seed, the same held-out split, several model seeds, controlled class-prior scenarios and per-class F1 / rare-class recall. Negative or mixed results are valid findings. Monitor sample duplication: a high duplicate fraction confounds any claimed prior-shift effect.
 
