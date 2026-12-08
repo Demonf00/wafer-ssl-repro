@@ -220,3 +220,7 @@ def test_team_report_routes_legacy_matched_and_preserves_real_u(tmp_path,monkeyp
     inv=team.missing_inventory(s)
     assert "no re-upload" in inv[(inv.model=="B")&(inv.condition=="10% matched")].iloc[0].needed
     assert not team.report_condition("B","10% reversed")
+    assert team.coverage_counts(s)==(1,0,3)
+    s2=s.copy()
+    s2.loc[(s2.model=="B")&(s2.condition=="10% real U"),"condition"]="10% matched"
+    assert team.coverage_counts(s2)==(1,1,3)
