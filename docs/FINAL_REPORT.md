@@ -1,5 +1,7 @@
 # Final-report experiment and figure workflow
 
+> Current team scope: 10% and 100% labeled, three seeds, matched-only at 10% for SSL. Uniform/reversed, scarcity and resampling commands below are optional historical extensions, not required deliverables. For the current one-command team report use `python scripts/generate_team_report.py` (see README). It creates individual model reports and cross-model comparisons.
+
 This is the runnable companion to the group report plan. Run from the repo root
 in the existing CUDA Python environment (Windows PowerShell examples below).
 Install figure/transformer dependencies once if missing:
