@@ -91,39 +91,42 @@ def scan(z, source, out):
         except Exception as e:
             out['errors'].append(f'{source}!{root}: invalid JSON: {e}')
             continue
-        if not p or not h or p.get('method') not in METHODS or p.get('completed') is False or (p.get('run_config') and not p.get('completed')):
-            out['errors'].append(f'{source}!{root}: missing protocol/history, unsupported method or incomplete run')
-            continue
-        if p['method']!='simclr-pretrain' and not m:
-            out['errors'].append(f'{source}!{root}: missing test_metrics.json')
-            continue
-        expected=(p.get('run_config') or {}).get('epochs',p.get('epochs',30))
-        if len(h)!=int(expected) or [x.get('epoch') for x in h]!=list(range(1,len(h)+1)):
-            out['errors'].append(f'{source}!{root}: incomplete or nonconsecutive history: {len(h)}/{expected} epochs')
-            continue
-        if p.get('classes')!=CLASSES:
-            out['errors'].append(f'{source}!{root}: unexpected class order')
-            continue
-        a=METHODS[p['method']];c=condition(p);seed=int(p['seed']);cfg=p.get('run_config') or {}; cp=p.get('controlled_prior') or {}
-        key=(a,c,seed)
-        row=dict(model=a,condition=c,seed=seed,source=source,artifact='raw JSON',device=p.get('device'),fingerprinted=bool(p.get('split_hashes') and p.get('labeled_ids_hash')),epochs=len(h),steps=cfg.get('steps_per_epoch',h[-1].get('train',{}).get('steps')),u_size=cp.get('n_selected',p.get('real_unlabeled_size')),checkpoint=(root+'/best.pt' if root!='.' else 'best.pt') in ns,elapsed_seconds=p.get('elapsed_seconds'),total_elapsed_seconds=(p['elapsed_seconds']+p['pretraining_elapsed_seconds'] if p.get('elapsed_seconds') is not None and p.get('pretraining_elapsed_seconds') is not None else p.get('elapsed_seconds') if p['method']!='simclr-finetune' else None),duplicate_fraction=cp.get('duplicate_fraction'),test_size=p.get('test_size'),split_hashes=p.get('split_hashes'),label_hash=p.get('label_hash'),labeled_ids_hash=p.get('labeled_ids_hash'),git_commit=p.get('git_commit'),labeled_samples_seen=sum(x['train']['labeled_samples_processed'] for x in h) if all('labeled_samples_processed' in x['train'] for x in h) else None)
-        # Keep protocol groups separate rather than merging differing schedules / pools.
-        comparable={k:v for k,v in cfg.items() if k not in ('seed','output','data_dir','init_backbone','workers')}
-        row['variant']=protocol_keys(p)[0] if cfg else stable_id([protocol_keys(p)[0],len(h),row['steps']])
-        row['data_seed']=p.get('data_seed')
-        row['run_path']=root
-        if m and (np.asarray(m['confusion_matrix']).shape != (9,9) or np.asarray(m['confusion_matrix']).sum()!=p.get('test_size')):
-            out['errors'].append(f'{source}!{root}: invalid confusion matrix / test size')
-            continue
-        if m:
-            rep=m['report'];row.update({k:m[k] for k in ['macro_f1','accuracy','balanced_accuracy']});row.update(macro_precision=rep['macro avg']['precision'],macro_recall=rep['macro avg']['recall'],defect_macro_f1=np.mean([rep[k]['f1-score'] for k in CLASSES[1:]]),rare_macro_f1=np.mean([rep[k]['f1-score'] for k in RARE]),rare_macro_recall=np.mean([rep[k]['recall'] for k in RARE]));
-            per=[dict(model=a,condition=c,seed=seed,**{'class':k},f1=rep[k]['f1-score'],recall=rep[k]['recall'],precision=rep[k]['precision'],support=rep[k]['support']) for k in CLASSES]
-            cm=m['confusion_matrix']
-        else: per=[];cm=None
-        hist=[dict(model=a,condition=c,seed=seed,epoch=x['epoch'],**{'train.'+k:v for k,v in x['train'].items() if isinstance(v,(int,float))},**{'val.'+k:v for k,v in x.get('val',{}).items() if isinstance(v,(int,float))},**{f'pseudo.{k}.{cls}':values[i] for k,values in x['train'].get('pseudo_diagnostics',{}).items() for i,cls in enumerate(CLASSES)}) for x in h]
-        out['raw'].append(dict(row=row,per=per,hist=hist,cm=cm))
-        if row['checkpoint'] and seed==42 and (a,c) in [('A','10%'),('D','pretrain')]:
-            out['checkpoint_refs'].append((a,source,root,row['variant']))
+        try:
+            if not p or not h or p.get('method') not in METHODS or p.get('completed') is False or (p.get('run_config') and not p.get('completed')):
+                out['errors'].append(f'{source}!{root}: missing protocol/history, unsupported method or incomplete run')
+                continue
+            if p['method']!='simclr-pretrain' and not m:
+                out['errors'].append(f'{source}!{root}: missing test_metrics.json')
+                continue
+            expected=(p.get('run_config') or {}).get('epochs',p.get('epochs',30))
+            if len(h)!=int(expected) or [x.get('epoch') for x in h]!=list(range(1,len(h)+1)):
+                out['errors'].append(f'{source}!{root}: incomplete or nonconsecutive history: {len(h)}/{expected} epochs')
+                continue
+            if p.get('classes')!=CLASSES:
+                out['errors'].append(f'{source}!{root}: unexpected class order')
+                continue
+            a=METHODS[p['method']];c=condition(p);seed=int(p['seed']);cfg=p.get('run_config') or {}; cp=p.get('controlled_prior') or {}
+            key=(a,c,seed)
+            row=dict(model=a,condition=c,seed=seed,source=source,artifact='raw JSON',device=p.get('device'),fingerprinted=bool(p.get('split_hashes') and p.get('labeled_ids_hash')),epochs=len(h),steps=cfg.get('steps_per_epoch',h[-1].get('train',{}).get('steps')),u_size=cp.get('n_selected',p.get('real_unlabeled_size')),checkpoint=(root+'/best.pt' if root!='.' else 'best.pt') in ns,elapsed_seconds=p.get('elapsed_seconds'),total_elapsed_seconds=(p['elapsed_seconds']+p['pretraining_elapsed_seconds'] if p.get('elapsed_seconds') is not None and p.get('pretraining_elapsed_seconds') is not None else p.get('elapsed_seconds') if p['method']!='simclr-finetune' else None),duplicate_fraction=cp.get('duplicate_fraction'),test_size=p.get('test_size'),split_hashes=p.get('split_hashes'),label_hash=p.get('label_hash'),labeled_ids_hash=p.get('labeled_ids_hash'),git_commit=p.get('git_commit'),labeled_samples_seen=sum(x['train']['labeled_samples_processed'] for x in h) if all('labeled_samples_processed' in x['train'] for x in h) else None)
+            # Keep protocol groups separate rather than merging differing schedules / pools.
+            comparable={k:v for k,v in cfg.items() if k not in ('seed','output','data_dir','init_backbone','workers')}
+            row['variant']=protocol_keys(p)[0] if cfg else stable_id([protocol_keys(p)[0],len(h),float(row['steps']) if row['steps'] is not None else None])
+            row['data_seed']=p.get('data_seed')
+            row['run_path']=root
+            if m and (np.asarray(m['confusion_matrix']).shape != (9,9) or np.asarray(m['confusion_matrix']).sum()!=p.get('test_size')):
+                out['errors'].append(f'{source}!{root}: invalid confusion matrix / test size')
+                continue
+            if m:
+                rep=m['report'];row.update({k:m[k] for k in ['macro_f1','accuracy','balanced_accuracy']});row.update(macro_precision=rep['macro avg']['precision'],macro_recall=rep['macro avg']['recall'],defect_macro_f1=np.mean([rep[k]['f1-score'] for k in CLASSES[1:]]),rare_macro_f1=np.mean([rep[k]['f1-score'] for k in RARE]),rare_macro_recall=np.mean([rep[k]['recall'] for k in RARE]));
+                per=[dict(model=a,condition=c,seed=seed,**{'class':k},f1=rep[k]['f1-score'],recall=rep[k]['recall'],precision=rep[k]['precision'],support=rep[k]['support']) for k in CLASSES]
+                cm=m['confusion_matrix']
+            else: per=[];cm=None
+            hist=[dict(model=a,condition=c,seed=seed,epoch=x['epoch'],**{'train.'+k:v for k,v in x['train'].items() if isinstance(v,(int,float))},**{'val.'+k:v for k,v in x.get('val',{}).items() if isinstance(v,(int,float))},**{f'pseudo.{k}.{cls}':values[i] for k,values in x['train'].get('pseudo_diagnostics',{}).items() for i,cls in enumerate(CLASSES)}) for x in h]
+            out['raw'].append(dict(row=row,per=per,hist=hist,cm=cm))
+            if row['checkpoint'] and seed==42 and (a,c) in [('A','10%'),('D','pretrain')]:
+                out['checkpoint_refs'].append((a,source,root,row['variant']))
+        except Exception as e:
+            out['errors'].append(f'{source}!{root}: skipped run: {e}')
     # Exported reports also contain actual per-seed metrics and history.
     for n in names:
         if Path(n).name!='runs.csv':continue
@@ -149,7 +152,7 @@ def scan(z, source, out):
                 if int(row.get('epochs',0))!=int((p.get('run_config') or {}).get('epochs',p.get('epochs',30))):
                     out['errors'].append(f'{source}: excluded non-standard epoch count for {gid} seed {rr.seed}')
                     continue
-                row.update(model=a,condition=c,source=source,artifact='exported per-seed CSV',checkpoint=False,variant=(protocol_keys(p)[0] if p.get('run_config') else stable_id([protocol_keys(p)[0],int(row['epochs']),(p.get('run_config') or {}).get('steps_per_epoch', next((v for v in hist.loc[(hist.group==gid)&(hist.seed==rr.seed),'train.steps'].dropna().tolist() if pd.notna(v)),None) if not hist.empty and 'train.steps' in hist else None)])) if p else 'export-'+str(gid),steps=(p.get('run_config') or {}).get('steps_per_epoch'),split_hashes=p.get('split_hashes'),label_hash=p.get('label_hash'),labeled_ids_hash=p.get('labeled_ids_hash'));rows.append(row)
+                row.update(model=a,condition=c,source=source,artifact='exported per-seed CSV',checkpoint=False,variant=(protocol_keys(p)[0] if p.get('run_config') else stable_id([protocol_keys(p)[0],int(row['epochs']),(p.get('run_config') or {}).get('steps_per_epoch', next((float(v) for v in hist.loc[(hist.group==gid)&(hist.seed==rr.seed),'train.steps'].dropna().tolist() if pd.notna(v)),None) if not hist.empty and 'train.steps' in hist else None)])) if p else 'export-'+str(gid),steps=(p.get('run_config') or {}).get('steps_per_epoch'),split_hashes=p.get('split_hashes'),label_hash=p.get('label_hash'),labeled_ids_hash=p.get('labeled_ids_hash'));rows.append(row)
             if not rows:continue
             if len(rows)!=len(g) or len({row['variant'] for row in rows})!=1:
                 out['errors'].append(f'{source}: inconsistent exported cohort {gid}; excluded rather than mixing pooled matrices')
@@ -550,7 +553,7 @@ def individual_classes(g,a,c,v):
             ax.scatter(part.set_index('class')[m].reindex(CLASSES),y,s=12,color='#263440',zorder=3)
         ax.set_xlim(0,1.05);ax.set_title(m.upper());ax.grid(axis='x',alpha=.18)
     axes[0].set_yticks(y,CLASSES);axes[0].invert_yaxis()
-    fig.suptitle(f'Model {a} — {NAMES[a]} | {c} [{v[:6]}] | Per-class means ± SD; dots = seeds')
+    fig.suptitle(f'Model {a} — {NAMES[a]} | {c} [{v[:6]}] | Per-class means ± SD (n≥2); dots = seeds')
     fig.tight_layout();return fig
 
 def model_confusion(g,a,c,v):
@@ -627,6 +630,7 @@ def main(argv=None):
     p.add_argument('--team-results',type=Path,default=ROOT/'team_results')
     p.add_argument('--data-dir',type=Path,default=ROOT/'data/processed')
     p.add_argument('--output',type=Path,default=ROOT/'reports/team_report')
+    p.add_argument('--audit-only',action='store_true',help='Read ZIPs and print coverage without generating figures')
     p.add_argument('--skip-representation',action='store_true',help='Skip optional checkpoint inference / linear probe')
     args=p.parse_args(argv)
     folder=args.team_results.resolve()
@@ -640,6 +644,10 @@ def main(argv=None):
         print(f"{item['archive']}: {item['status']}; raw runs={item['raw_runs']}, export groups={item['export_groups']}, plots={item['supplied_plots']}")
     summary,details,runs,warnings=summarize(scan_result)
     inventory=missing_inventory(summary)
+    if args.audit_only:
+        print(inventory[['model','condition','status','received_seeds','missing_seeds']].to_string(index=False))
+        for message in scan_result['errors']+warnings:print('WARNING:',message)
+        return out
     inventory.to_csv(out/'experiment_inventory.csv',index=False)
     summary.to_csv(out/'summary.csv',index=False)
     runs.to_csv(out/'per_seed_runs.csv',index=False)
