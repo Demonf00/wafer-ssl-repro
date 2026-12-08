@@ -141,7 +141,7 @@ def test_team_report_refresh_mixed_archives(tmp_path, monkeypatch):
     assert c_row.status=="Complete" and c_row.n==3
     assert first.is_dir() and second!=first
     assert (output/"latest.txt").read_text().strip()==str(second.relative_to(output))
-    assert (second/"fig5_matched_ssl.png").is_file()
+    assert (second/"fig5_ssl_comparison.png").is_file()
     assert (output/"models/model_C/Model_C_Report.pdf").is_file()
     assert not inv.condition.str.contains("uniform|reversed").any()
     assert (output/"archive_audit.csv").is_file()
@@ -171,7 +171,7 @@ def test_fixmatch_drive_export_windows_paths_and_plot_only(tmp_path,monkeypatch)
         z.writestr("fixmatch_matched/confusion_matrix.png",png.getvalue())
     audit=team.load(folder)
     s,_,_,_=team.summarize(audit)
-    b=s[(s.model=="B")&(s.condition=="10% matched")].iloc[0]
+    b=s[(s.model=="B")&(s.budget=="10%")].iloc[0]
     assert b.status=="Plots only" and b.n==0 and pd.isna(b.macro_f1_mean)
     assert audit["archive_audit"][0]["status"]=="Plots only"
     with zipfile.ZipFile(folder/"fixmatch_matched_raw.zip","w") as z:
@@ -215,12 +215,12 @@ def test_team_report_routes_legacy_matched_and_preserves_real_u(tmp_path,monkeyp
     s,details,runs,warnings=team.summarize(audit)
     assert len(audit["raw"])==3
     assert s[(s.model=="B")&(s.condition=="10% real U")].iloc[0].status=="Complete"
-    assert s[(s.model=="B")&(s.condition=="10% matched")].iloc[0].status=="Review protocol"
+    assert len(s[(s.model=="B")&(s.budget=="10%")])==1
     assert len(runs)==3 and any(k[:2]==("B","10% real U") for k in details)
     inv=team.missing_inventory(s)
-    assert "no re-upload" in inv[(inv.model=="B")&(inv.condition=="10% matched")].iloc[0].needed
+    brow=inv[(inv.model=="B")&(inv.budget=="10%")].iloc[0]
+    assert brow.status=="Complete" and brow.u_protocol=="Real U" and brow.missing_seeds==""
     assert not team.report_condition("B","10% reversed")
-    assert team.coverage_counts(s)==(1,0,3)
-    s2=s.copy()
-    s2.loc[(s2.model=="B")&(s2.condition=="10% real U"),"condition"]="10% matched"
-    assert team.coverage_counts(s2)==(1,1,3)
+    assert team.coverage_counts(s)==(1,3)
+    assert len(inv)==11
+    assert not (inv.status=="Review protocol").any()
