@@ -399,6 +399,23 @@ from matplotlib.backends.backend_pdf import PdfPages
 ROOT=Path(__file__).resolve().parents[1]
 OWNERS={'A':'Bao','B':'Susan','C':'Gao','D':'Fred','E':'Owner TBD'}
 
+def coverage_counts(summary):
+    """Separate received numerical data from exact planned-protocol coverage."""
+    strict=received=summary_only=0
+    for a,c in CONDITIONS:
+        same=summary[(summary.model==a)&(summary.condition==c)]
+        verified=bool((same.status=='Complete').any())
+        strict+=verified
+        if a in 'BC' and c=='10% matched':
+            candidates=summary[(summary.model==a)&summary.condition.isin(
+                ['10% matched','10% real U','10% prior unknown','10% matched (declared)'])]
+        else:
+            candidates=same
+        has_data=bool((candidates.status=='Complete').any())
+        received+=has_data
+        summary_only+=not has_data and bool((same.status=='Summary only').any())
+    return int(received),int(strict),int(summary_only)
+
 def missing_inventory(summary):
     rows=[]
     for a,c in list(CONDITIONS)+[(a,c) for a,c in summary[['model','condition']].drop_duplicates().itertuples(index=False,name=None) if (a,c) not in CONDITIONS]:
@@ -680,6 +697,8 @@ def main(argv=None):
     summary,details,runs,warnings=summarize(scan_result)
     inventory=missing_inventory(summary)
     if args.audit_only:
+        received,complete,summary_only=coverage_counts(summary)
+        print(f'Data received (three seeds): {received}/{len(CONDITIONS)}; exact planned protocol: {complete}/{len(CONDITIONS)}; protocol review: {received-complete}')
         print('\nParsed SSL run routing:')
         print(routing[routing.model.isin(['B','C'])][['source','seed','label_fraction','unlabeled_source','prior_mode','condition','included']].to_string(index=False))
         print(inventory[['model','condition','status','received_seeds','missing_seeds']].to_string(index=False))
@@ -718,14 +737,14 @@ def main(argv=None):
         'Supplied plot images are included as illustrations only. A plots-only ZIP cannot establish seeds, mean/SD or numerical comparisons.'])
     (out/'warnings.txt').write_text('\n'.join(warning_lines)+'\n',encoding='utf8')
     # Report progress derives from current input rather than a hard-coded snapshot.
-    complete=sum(any((summary.model==a)&(summary.condition==c)&(summary.status=='Complete')) for a,c in CONDITIONS)
-    summary_only=sum(any((summary.model==a)&(summary.condition==c)&(summary.status=='Summary only')) for a,c in CONDITIONS)
+    received,complete,summary_only=coverage_counts(summary)
     pdf_path=out/'Team_Report.pdf'
     with PdfPages(pdf_path) as pdf:
         fig=text_page('WM-811K | Team experiment report',[
             'Generated: '+datetime.now().isoformat(timespec='seconds'),
             'Research question: Does unlabeled wafer data improve rare-defect classification at a fixed labeled budget, under the matched-prior protocol?',
-            f'Coverage: {complete}/{len(CONDITIONS)} planned conditions have all target seeds in a single artifact-backed protocol group; {summary_only} additional conditions have only a reported summary.',
+            f'Data received: {received}/{len(CONDITIONS)} planned model/budget slots have all three seeds in a single artifact-backed group (including protocol variants).',
+            f'Exact planned protocol: {complete}/{len(CONDITIONS)} conditions complete; {received-complete} received slots need protocol review; {summary_only} additional slots have summary-only evidence.',
             'Target seeds: 42, 123, 456. Missing means not received or not verifiable, not necessarily not trained.',
             'Input archives: '+(', '.join(p.name for p in sorted(folder.glob('*.zip'))) or 'None'),
             'Read the experiment inventory for exact missing seeds and owner actions. No blank metric is imputed.',
@@ -789,7 +808,8 @@ def main(argv=None):
     (output/'latest.txt').write_text(str(out.relative_to(output))+'\n',encoding='utf8')
     print(f'Wrote report: {output/"Team_Report.pdf"}')
     print(f'Full snapshot: {out}')
-    print(f'Complete target-seed conditions: {complete}/{len(CONDITIONS)}; summary only: {summary_only}')
+    print(f'Data received (three seeds): {received}/{len(CONDITIONS)}')
+    print(f'Exact planned protocol: {complete}/{len(CONDITIONS)}; protocol review: {received-complete}; summary only: {summary_only}')
     return out
 
 if __name__=='__main__':
