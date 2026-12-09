@@ -1,0 +1,19 @@
+source,run_path,model,condition,seed,label_fraction,unlabeled_source,prior_mode,variant,included
+Dual Head-20261207T163114Z-1-001.zip!Dual Head/results/results_bundle.zip,runs/dualhead-matched-seed123-cpu,C,10% matched,123,0.1,controlled,matched,c9ecb47d10,True
+Dual Head-20261207T163114Z-1-001.zip!Dual Head/results/results_bundle.zip,runs/dualhead-matched-seed42-cpu,C,10% matched,42,0.1,controlled,matched,c9ecb47d10,True
+Dual Head-20261207T163114Z-1-001.zip!Dual Head/results/results_bundle.zip,runs/dualhead-matched-seed456-cpu,C,10% matched,456,0.1,controlled,matched,c9ecb47d10,True
+fixmatch_matched-20261208T021928Z-1-001.zip,fixmatch_matched/fixmatch-10pct/seed123,B,10% real U,123,0.1,real,,4b410dce2a,True
+fixmatch_matched-20261208T021928Z-1-001.zip,fixmatch_matched/fixmatch-10pct/seed42,B,10% real U,42,0.1,real,,4b410dce2a,True
+fixmatch_matched-20261208T021928Z-1-001.zip,fixmatch_matched/fixmatch-10pct/seed456,B,10% real U,456,0.1,real,,4b410dce2a,True
+model_D.zip,simclr_100pct-seed123,D,100%,123,1.0,none,matched,35a1c41363,True
+model_D.zip,simclr_100pct-seed42,D,100%,42,1.0,none,matched,35a1c41363,True
+model_D.zip,simclr_100pct-seed456,D,100%,456,1.0,none,matched,35a1c41363,True
+model_D.zip,simclr_10pct-seed123,D,10%,123,0.1,none,matched,cc1148693d,True
+model_D.zip,simclr_10pct-seed42,D,10%,42,0.1,none,matched,cc1148693d,True
+model_D.zip,simclr_10pct-seed456,D,10%,456,0.1,none,matched,cc1148693d,True
+model_D.zip,simclr_pretrain-seed123,D,pretrain,123,0.1,real,matched,4ccecc16f9,True
+model_D.zip,simclr_pretrain-seed42,D,pretrain,42,0.1,real,matched,4ccecc16f9,True
+model_D.zip,simclr_pretrain-seed456,D,pretrain,456,0.1,real,matched,4ccecc16f9,True
+Plot Examples-20261207T163110Z-1-001.zip,Plot Examples/fixmatch-100pct/seed42,B,100%,42,1.0,real,,eda026abf6,True
+Plot Examples-20261207T163110Z-1-001.zip,Plot Examples/fixmatch-100pct/seed123,B,100%,123,1.0,real,,eda026abf6,True
+Plot Examples-20261207T163110Z-1-001.zip,Plot Examples/fixmatch-100pct/seed456,B,100%,456,1.0,real,,eda026abf6,True

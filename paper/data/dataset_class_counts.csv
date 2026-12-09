@@ -1,0 +1,10 @@
+class,train,val,test
+none,103201,22115,22115
+Center,3006,644,644
+Donut,389,83,83
+Edge-Loc,3632,778,779
+Edge-Ring,6776,1452,1452
+Loc,2515,539,539
+Near-full,104,23,22
+Random,606,130,130
+Scratch,835,179,179

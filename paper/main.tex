@@ -1,0 +1,580 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage{cvpr}
+\usepackage{times}
+\usepackage{epsfig}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+% Include other packages here, before hyperref.
+\usepackage{booktabs}
+\graphicspath{{figures/}}
+% Review copy: keep the original course rubric.
+\newif\ifshowrubric
+\showrubrictrue
+\newif\ifshowformatguidance
+\showformatguidancefalse
+
+
+% If you comment hyperref and then uncomment it, you should delete
+% egpaper.aux before re-running latex.  (Or just hit 'q' on the first latex
+% run, let it finish, and you should be clear).
+\usepackage[pagebackref=true,breaklinks=true,letterpaper=true,colorlinks,bookmarks=false]{hyperref}
+
+\cvprfinalcopy % *** Uncomment this line for the final submission
+
+\def\cvprPaperID{****} % *** Enter the CVPR Paper ID here
+\def\httilde{\mbox{\tt\raisebox{-.5ex}{\symbol{126}}}}
+
+% Pages are numbered in submission mode, and unnumbered in camera-ready
+\ifcvprfinal\pagestyle{empty}\fi
+\begin{document}
+
+%%%%%%%%% TITLE
+\title{Project Report : CS 7643\\Learning from Limited Labels for Imbalanced Wafer Defect Classification}
+
+\author{Mengdi Bao \quad Fumin Zhao \quad Qijue Chen \quad Tuo Gao\\
+Georgia Institute of Technology\\
+CS 7643 -- Team Wafer Catcher}
+
+\maketitle
+%\thispagestyle{empty}
+
+%%%%%%%%% ABSTRACT
+\begin{abstract}
+\ifshowrubric
+   The ABSTRACT is to be in fully-justified italicized text, at the top
+   of the left-hand column, below the author and affiliation
+   information. Use the word ``Abstract'' as the title, in 12-point
+   Times, boldface type, centered relative to the column, initially
+   capitalized. The abstract is to be in 10-point, single-spaced type.
+   Leave two blank lines after the Abstract, then begin the main text.
+   Look at previous CVPR abstracts to get a feel for style and length. 
+   The abstract section should contain a brief summary of your work that
+   includes the problem statement, proposed solution and results.
+\par\smallskip\fi
+We wanted to find out whether unlabeled wafer maps could help a model recognize rare defects when only a small number of wafers are labeled. We compared supervised ResNet-18, FixMatch, a Dual-Head CNN prototype, and SimCLR on WM-811K. At the 10\% labeled budget, the supervised model achieved the highest mean macro-F1 (79.38\%) among the four models, while Dual-Head achieved the highest mean F1 on the three rarest classes (81.40\%). At 100\% labels, SimCLR reached 88.84\% macro-F1, although its fine-tuning used more training steps. These results show why we need to examine class-level performance and training conditions rather than accuracy alone.
+\end{abstract}
+
+%%%%%%%%% BODY TEXT
+\section{Introduction/Background/Motivation}
+\ifshowrubric
+
+(5 points) What did you try to do? What problem did you try to solve? Articulate your objectives using absolutely no jargon. 
+
+(5 points) How is it done today, and what are the limits of current practice?
+
+(5 points) Who cares? If you are successful, what difference will it make? 
+
+(5 points) What data did you use? Provide details about your data, specifically choose the most important aspects of your data mentioned \href{https://arxiv.org/abs/1803.09010}{here}. You don’t have to choose all of them, just the most relevant.
+\fi
+
+During semiconductor manufacturing, some dies on a wafer fail. Their locations can form patterns that help engineers identify problems in the fabrication process. We wanted to see whether a model could recognize these patterns, particularly uncommon ones, without requiring engineers to label every wafer.
+
+Wafer-map recognition is commonly approached as image classification~\cite{wu,manivannan,kahng}. Supervised models depend on annotated training data, which can be expensive to obtain. They may also miss rare defects when most of the training examples belong to one class. Better recognition could help engineers prioritize inspections and investigate quality problems. Our experiments are a benchmark study rather than a production inspection system.
+
+We used WM-811K~\cite{wm,wu}, which contains 811,457 wafer maps. Our prepared dataset has 172,950 labeled maps and 638,507 naturally unlabeled maps. There are eight defect types and a none class, which accounts for about 85\% of the training maps. We used a stratified 70/15/15 split: 121,064 training, 25,943 validation and 25,943 test examples. The 10\% labeled subset contains 12,106 training maps, while the 100\% setting uses the entire labeled training pool. Validation and test sets remain unchanged. Naturally unlabeled maps have unknown class composition; controlled unlabeled maps come from unused labeled training examples whose labels are hidden.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.96\textwidth]{dataset_samples.pdf}\\
+\includegraphics[width=.46\textwidth]{dataset_imbalance.pdf}\hfill
+\begin{minipage}[b]{.48\textwidth}\centering\small
+\textbf{Labeled data: 172,950}\\[3pt]
+Train: 121,064 \quad Val: 25,943 \quad Test: 25,943\\[4pt]
+$\downarrow$\\
+10\% labels: 12,106 \qquad 100\% labels: 121,064\\[3pt]
+Controlled U: unused training labels hidden.\\
+Real U: naturally unlabeled maps.
+\end{minipage}
+\caption{Dataset examples, class imbalance and label-budget protocol.}
+\label{fig:dataset}
+\end{figure*}
+
+%-------------------------------------------------------------------------
+%------------------------------------------------------------------------
+\section{Approach}
+\ifshowrubric
+
+(10 points) What did you do exactly? How did you solve the problem? Why did you think it would be successful? Is anything new in your approach? 
+
+(5 points) What problems did you anticipate? What problems did you encounter? Did the very first thing you tried work? 
+
+\textbf{Important: Mention any code repositories (with citations) or other sources that you used, and specifically what changes you made to them for your project. }
+
+\fi
+
+Our project focuses on using deep learning and semi-supervised learning to classify wafer defects with limited labeled data and a highly imbalanced dataset. We used the WM-811K dataset and developed our own PyTorch training pipeline to compare four different approaches: a supervised ResNet-18, FixMatch, Dual-Head CNN, and SimCLR. First, we preprocessed the wafer maps into $64\times64$ images and divided the labeled data into stratified training, validation, and test sets. 
+
+We used the supervised ResNet-18 as our baseline, training it with labeled data only. We then explored FixMatch, which uses weakly and strongly augmented versions of unlabeled images to generate confidence-based pseudo-labels and incorporate additional training information. The third approach was a Dual-Head CNN prototype, based on the idea of using multiple classification heads to address class imbalance in semi-supervised learning. Finally, we used SimCLR for self-supervised representation learning. It first learns image features from unlabeled wafer maps through contrastive pretraining, then uses the learned backbone for supervised fine-tuning with labeled data. These four approaches allowed us to compare supervised learning, pseudo-labeling, imbalance-aware learning, and self-supervised pretraining. We also investigated the effect of using different amounts and distributions of labeled and unlabeled data. For FixMatch, we ran experiments with 10\% and 100\% of the available labeled training data and a separate pool of 5,000 real unlabeled wafer maps. We repeated selected experiments using three random seeds (42, 123, and 456) to examine the consistency of the results.
+
+We anticipated several challenges, especially the severe class imbalance, incorrect pseudo-labels, and limited computing resources. These issues affected our experiments. Our initial one-epoch FixMatch smoke test successfully ran, but achieved approximately 85.5\% accuracy and only 0.12 macro-F1. The model performed well on the majority "none" class but struggled with most defect classes. This showed us that high accuracy did not necessarily mean good performance across all defect categories. We continued with longer training runs, multiple seeds, and more detailed evaluation. We also used Google Colab with a GPU because training multiple models and running repeated experiments was too resource-intensive for our local computers. Overall, the first attempt helped us verify that the training pipeline worked, but additional experiments were needed to properly evaluate the models.
+
+For implementation, we used PyTorch and referred to existing research and code repositories, including the Google Research FixMatch implementation~\cite{fixrepo} and the wafer classification repository by howard1205tw~\cite{efarepo}. We also referred to the original papers for FixMatch, Dual-Head CNN, and SimCLR~\cite{fixmatch,manivannan,simclr}. However, we developed our own training pipeline rather than directly copying an existing implementation. Our modifications included adapting ResNet-18 for small wafer map images, implementing labeled and unlabeled data loaders, adding weak and strong augmentations and confidence-based pseudo-labeling for FixMatch, developing the Dual-Head CNN prototype, and implementing the two-stage SimCLR pretraining and fine-tuning process. We also added configurable data sampling, evaluation metrics, and result-saving procedures to make experiments easier to compare and reproduce. The WM-811K dataset was obtained from Kaggle~\cite{wm}, and we used the work by Wu et al.~\cite{wu} as background for wafer map classification.
+
+
+The input to our CNNs is a three-channel one-hot representation of die codes (outside wafer, working die, failed die). Nearest-neighbor resizing retains the discrete values. We adapted the ResNet~\cite{resnet} stem to a $3\times3$ stride-one convolution and removed the initial max-pool. Rotations and flips provide augmented views; stronger augmentation also sometimes replaces a small proportion of in-wafer dies with working dies. The CNN learns nine class scores, and the largest score determines the predicted class.
+
+For supervised learning we minimize cross-entropy on labeled examples, $\mathcal L_s$. FixMatch adds a consistency loss:
+\begin{equation}
+\mathcal L=\mathcal L_s+\lambda_u\frac{1}{B_u}
+\sum_i\mathbf{1}[\max q_i\geq\tau]\ell(p_i,\hat y_i).
+\end{equation}
+Here $q_i$ is the weak-view probability vector, $\hat y_i$ its most likely class, and $p_i$ the strong-view prediction. The default confidence threshold is 0.95 and $\lambda_u=1$. The Dual-Head prototype uses a shared ResNet-10 encoder and standard and class-weighted heads, requiring agreement between their pseudo-label predictions. SimCLR uses two augmented views and NT-Xent contrastive loss (temperature 0.2), followed by supervised fine-tuning. The Dual-Head paper inspired our prototype, but we did not reproduce its complete implementation.
+
+Our PyTorch~\cite{pytorch} pipeline uses AdamW (default learning rate $3\times10^{-4}$, weight decay $10^{-4}$), 30 epochs and usually 200 steps per epoch with labeled batch size 32. The default unlabeled batch size is 64. Training seed varies over 42, 123 and 456; the intended data seed is 42. SimCLR at 100\% labels used full passes instead of 200 steps. We compare observed real and controlled-matched pools; we did not complete a controlled prior-shift sweep. Our implementation is in the team repository~\cite{repo}.
+
+\section{Experiments and Results}
+\ifshowrubric
+
+(10 points) How did you measure success? What experiments were used? What were the results, both quantitative and qualitative? Did you succeed? Did you fail? Why? Justify your reasons with arguments supported by evidence and data.
+
+
+\textbf{Important: This section should be rigorous and thorough. Present detailed information about decision you made, why you made them, and any evidence/experimentation to back them up. This is especially true if you leveraged existing architectures, pre-trained models, and code (i.e. do not just show results of fine-tuning a pre-trained model without any analysis, claims/evidence, and conclusions, as that tends to not make a strong project). }
+
+\fi
+
+The WM-811K dataset contains nine classes, but approximately 85\% of the labeled samples belong to the "none" class. Because of this imbalance, we focused on macro-F1, balanced accuracy, and per-class precision, recall, and F1-score instead of relying only on overall accuracy.
+
+We select checkpoints by validation macro-F1 and evaluate them on the held-out test set. Macro-F1 averages the nine class F1 scores equally; balanced accuracy is mean class recall. We also average F1 over the three least frequent training classes (Near-full, Donut and Random). Table~\ref{tab:results} reports the mean and sample standard deviation across three training seeds.
+
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{llrrrr}
+\toprule
+Model & Labels & Macro-F1 & Balanced acc. & Accuracy & Rare F1\\
+\midrule
+ResNet-18 & 10\% & $79.38\pm1.91$ & $79.07\pm4.05$ & $96.12\pm0.54$ & $79.76\pm2.38$\\
+ResNet-18 & 100\% & $80.02\pm1.06$ & $77.85\pm1.90$ & $96.56\pm0.09$ & $79.31\pm1.72$\\
+FixMatch & 10\% & $75.73\pm3.19$ & $71.53\pm2.89$ & $95.83\pm0.39$ & $78.33\pm3.47$\\
+FixMatch & 100\% & $77.17\pm2.00$ & $72.07\pm3.00$ & $96.03\pm0.19$ & $78.12\pm5.13$\\
+Dual-Head & 10\% & $78.70\pm1.06$ & $77.18\pm2.26$ & $96.07\pm0.21$ & $81.40\pm1.14$\\
+Dual-Head & 100\% & & & &\\
+SimCLR & 10\% & $77.85\pm1.25$ & $75.96\pm2.48$ & $96.36\pm0.13$ & $78.74\pm2.00$\\
+SimCLR & 100\% & $88.84\pm0.60$ & $87.69\pm0.56$ & $97.93\pm0.06$ & $88.67\pm1.40$\\
+\bottomrule
+\end{tabular}
+\caption{Test performance in percent (mean $\pm$ sample SD, three seeds). FixMatch uses real U; Dual-Head at 10\% uses matched controlled U. SimCLR at 100\% uses full-pass fine-tuning. The missing result is left blank.}
+\label{tab:results}
+\end{table*}
+
+\begin{figure*}[t]
+\centering\includegraphics[width=.94\textwidth]{comparison.pdf}
+\caption{Macro-F1 and rare-class F1 across models and label budgets. Points represent individual training seeds.}
+\label{fig:headline}
+\end{figure*}
+
+\subsection{ResNet-18}
+The supervised baseline achieved 79.38\% macro-F1 with 10\% labels and 80.02\% with 100\% labels. The improvement is small under the same 200-step schedule. At 10\% labels, it achieved a higher mean macro-F1 than the three unlabeled-data methods.
+
+
+
+\subsection{FixMatch}
+The three-seed experiments used 5,000 real unlabeled maps at both label budgets. Macro-F1 increased from 75.73\% to 77.17\% when more labeled data were available. Both means are below the corresponding supervised baseline. At 10\%, pseudo-label acceptance increased from 69.4\% in epoch 1 to 94.5\% in epoch 30. However, acceptance is not evidence of correctness. Pooled confusion counts show that 61.1\% of Scratch predictions and 44.5\% of Loc predictions were classified as none. The earlier controlled-matched single-seed experiment is not included in this real-U aggregate.
+
+
+
+\subsection{Dual-Head CNN}
+At 10\% labeled data, the prototype achieved 78.70\% macro-F1 with 4,096 controlled-matched unlabeled maps. Rare-class F1 was 81.40\%, compared with 79.76\% for ResNet-18. This is a small improvement on the three rarest classes, although overall macro-F1 did not improve. Mean Scratch F1 was 49.64\% and Loc F1 was 61.35\%. The backbone and unlabeled pools differ, so we cannot attribute these differences solely to the dual heads.
+
+% TODO (Model C): 100% labeled experiment and interpretation.
+
+
+
+\subsection{SimCLR}
+We pretrained a ResNet-18 encoder with 50,000 real unlabeled wafers, using three training seeds. Mean contrastive loss decreased from 1.509 to 0.702 over 30 epochs. Fine-tuning with 10\% labels achieved 77.85\% macro-F1 and 96.36\% accuracy. The 100\% setting reached 88.84\% macro-F1 and 97.93\% accuracy. However, its schedule processed 3,631,920 labeled sample exposures per seed rather than 192,000, about 18.9 times as many. The result therefore describes the full-pass configuration, not the isolated effect of pretraining.
+
+\begin{figure*}[t]
+\centering\includegraphics[width=.94\textwidth]{per_class.pdf}
+\caption{Mean per-class F1 at the 10\% label budget. Classes are ordered by training frequency.}
+\label{fig:class}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering\includegraphics[width=.94\textwidth]{learning.pdf}
+\caption{Validation macro-F1 by epoch (mean and sample SD). SimCLR at 100\% uses a different step budget.}
+\label{fig:learning}
+\end{figure*}
+
+
+
+
+%-------------------------------------------------------------------------
+\section{Other Sections}
+\ifshowformatguidance
+
+\begin{table*}
+\begin{center}
+\begin{tabular}{|l|c|p{8cm}|}
+\hline
+Student Name & Contributed Aspects & Details \\
+\hline\hline
+Team Member 1 & Data Creation and Implementation & Scraped the dataset for this project and trained the CNN of the encoder. Implemented attention mechanism to improve results. \\
+Team Member 2 & Implementation and Analysis & Trained the LSTM of the encoder and analyzed the results. Analyzed effect of number of nodes in hidden state.  Implemented Convolutional LSTM. \\
+\hline
+\end{tabular}
+\end{center}
+\caption{Contributions of team members.}
+\label{tab:contributions}
+\end{table*}
+
+
+
+\fi
+\ifshowrubric
+You are welcome to introduce additional sections or subsections, if required, to address the following questions in detail. 
+
+(5 points) Appropriate use of figures / tables / visualizations. Are the ideas presented with appropriate illustration? Are the results presented clearly; are the important differences illustrated? 
+
+(5 points) Overall clarity. Is the manuscript self-contained? Can a peer who has also taken Deep Learning understand all of the points addressed above? Is sufficient detail provided? 
+
+(5 points) Finally, points will be distributed based on your understanding of how your project relates to Deep Learning. Here are some questions to think about: 
+
+What was the structure of your problem? How did the structure of your model reflect the structure of your problem? 
+
+What parts of your model had learned parameters (e.g., convolution layers) and what parts did not (e.g., post-processing classifier probabilities into decisions)? 
+
+What representations of input and output did the neural network expect? How was the data pre/post-processed?
+What was the loss function? 
+
+Did the model overfit? How well did the approach generalize? 
+
+What hyperparameters did the model have? How were they chosen? How did they affect performance? What optimizer was used? 
+
+What Deep Learning framework did you use? 
+
+What existing code or models did you start with and what did those starting points provide? 
+
+Briefly discuss potential future work that the research community could focus on to make improvements in the direction of your project's topic.
+
+
+%-------------------------------------------------------------------------
+
+\fi
+
+At 10\% labels, the supervised model remains competitive. Dual-Head has a slightly higher rare-class F1, but none of the three unlabeled-data methods exceeds the supervised mean overall macro-F1. Scratch and Loc remain difficult. Validation scores generally improve with training, although some runs fluctuate. Validation-based checkpoint selection does not rule out overfitting or establish generalization to new manufacturing lots.
+
+There are several limitations. Older FixMatch and Dual-Head artifacts lack the dataset fingerprints present in supervised and SimCLR runs. Real and controlled U pools differ in composition and size. SimCLR at 100\% uses a larger compute budget. We cannot isolate the effect of the learning method from these differences. Some rare test classes have very few examples; seed variability does not measure uncertainty for a new population. We did not complete the original prior-shift sweep or a lot-disjoint evaluation. Future work could compare methods using the same number of training steps and unlabeled samples, investigate class-specific pseudo-label accuracy, and evaluate generalization to new manufacturing lots.
+
+\clearpage
+\section{Work Division}
+\ifshowrubric
+
+Please add a section on the delegation of work among team members at the end of the report, in the form of a table and paragraph description. This and references do \textbf{NOT} count towards your page limit. An example has been provided in Table \ref{tab:team_contributions}.
+
+\fi
+
+\begin{table*}[t]
+\centering
+\begin{tabular}{lp{3.2cm}p{8cm}}
+\toprule
+Student Name & Contributed Aspects & Details\\
+\midrule
+Mengdi Bao & Supervised learning & ResNet-18 experiments and result visualizations.\\
+Qijue Chen & Semi-supervised learning & FixMatch experiments, plotting notebook and Approach draft.\\
+Tuo Gao & Semi-supervised learning & Dual-Head CNN prototype experiments and analysis.\\
+Fumin Zhao & Self-supervised learning & SimCLR experiments, shared training/reporting pipeline and result consolidation.\\
+\bottomrule
+\end{tabular}
+\caption{Contributions of team members (to be confirmed by each member).}
+\label{tab:team_contributions}
+\end{table*}
+We divided the model experiments among the four team members and combined the available results for comparison.
+% TODO: each member should confirm and add their own contributions.
+
+\ifshowformatguidance
+\newpage
+\newpage
+\section{Miscellaneous Information}
+
+The rest of the information in this format template has been adapted from CVPR 2020 and provides guidelines on the lower-level specifications regarding the paper's format.
+
+\subsection{Language}
+
+All manuscripts must be in English.
+
+
+\subsection{Paper length}
+Papers, excluding the references section,
+must be no longer than six pages in length. The references section
+will not be included in the page count, and there is no limit on the
+length of the references section. For example, a paper of six pages
+with two pages of references would have a total length of 8 pages.
+
+%-------------------------------------------------------------------------
+\subsection{The ruler}
+The \LaTeX\ style defines a printed ruler which should be present in the
+version submitted for review.  The ruler is provided in order that
+reviewers may comment on particular lines in the paper without
+circumlocution.  If you are preparing a document using a non-\LaTeX\
+document preparation system, please arrange for an equivalent ruler to
+appear on the final output pages.  The presence or absence of the ruler
+should not change the appearance of any other content on the page.  The
+camera ready copy should not contain a ruler. (\LaTeX\ users may uncomment
+the \verb'\cvprfinalcopy' command in the document preamble.)  Reviewers:
+note that the ruler measurements do not align well with lines in the paper
+--- this turns out to be very difficult to do well when the paper contains
+many figures and equations, and, when done, looks ugly.  Just use fractional
+references (e.g.\ this line is $095.5$), although in most cases one would
+expect that the approximate location will be adequate.
+
+\subsection{Mathematics}
+
+Please number all of your sections and displayed equations.  It is
+important for readers to be able to refer to any particular equation.  Just
+because you didn't refer to it in the text doesn't mean some future reader
+might not need to refer to it.  It is cumbersome to have to use
+circumlocutions like ``the equation second from the top of page 3 column
+1''.  (Note that the ruler will not be present in the final copy, so is not
+an alternative to equation numbers).  All authors will benefit from reading
+Mermin's description of how to write mathematics:
+\url{http://www.pamitc.org/documents/mermin.pdf}.
+
+Finally, you may feel you need to tell the reader that more details can be
+found elsewhere, and refer them to a technical report.  For conference
+submissions, the paper must stand on its own, and not {\em require} the
+reviewer to go to a techreport for further details.  Thus, you may say in
+the body of the paper ``further details may be found
+in~\cite{Authors14b}''.  Then submit the techreport as additional material.
+Again, you may not assume the reviewers will read this material.
+
+Sometimes your paper is about a problem which you tested using a tool which
+is widely known to be restricted to a single institution.  For example,
+let's say it's 1969, you have solved a key problem on the Apollo lander,
+and you believe that the CVPR70 audience would like to hear about your
+solution.  The work is a development of your celebrated 1968 paper entitled
+``Zero-g frobnication: How being the only people in the world with access to
+the Apollo lander source code makes us a wow at parties'', by Zeus \etal.
+
+You can handle this paper like any other.  Don't write ``We show how to
+improve our previous work [Anonymous, 1968].  This time we tested the
+algorithm on a lunar lander [name of lander removed for blind review]''.
+That would be silly, and would immediately identify the authors. Instead
+write the following:
+\begin{quotation}
+\noindent
+   We describe a system for zero-g frobnication.  This
+   system is new because it handles the following cases:
+   A, B.  Previous systems [Zeus et al. 1968] didn't
+   handle case B properly.  Ours handles it by including
+   a foo term in the bar integral.
+
+   ...
+
+   The proposed system was integrated with the Apollo
+   lunar lander, and went all the way to the moon, don't
+   you know.  It displayed the following behaviours
+   which show how well we solved cases A and B: ...
+\end{quotation}
+As you can see, the above text follows standard scientific convention,
+reads better than the first version, and does not explicitly name you as
+the authors.  A reviewer might think it likely that the new paper was
+written by Zeus \etal, but cannot make any decision based on that guess.
+He or she would have to be sure that no other authors could have been
+contracted to solve problem B.
+\medskip
+
+\noindent
+FAQ\medskip\\
+{\bf Q:} Are acknowledgements OK?\\
+{\bf A:} No.  Leave them for the final copy.\medskip\\
+{\bf Q:} How do I cite my results reported in open challenges?
+{\bf A:} To conform with the double blind review policy, you can report results of other challenge participants together with your results in your paper. For your results, however, you should not identify yourself and should not mention your participation in the challenge. Instead present your results referring to the method proposed in your paper and draw conclusions based on the experimental comparison to other results.\medskip\\
+
+\begin{figure}[t]
+\begin{center}
+\fbox{\rule{0pt}{2in} \rule{0.9\linewidth}{0pt}}
+   %\includegraphics[width=0.8\linewidth]{egfigure.eps}
+\end{center}
+   \caption{Example of caption.  It is set in Roman so that mathematics
+   (always set in Roman: $B \sin A = A \sin B$) may be included without an
+   ugly clash.}
+\label{fig:long}
+\label{fig:onecol}
+\end{figure}
+
+\subsection{Miscellaneous}
+
+\noindent
+Compare the following:\\
+\begin{tabular}{ll}
+ \verb'$conf_a$' &  $conf_a$ \\
+ \verb'$\mathit{conf}_a$' & $\mathit{conf}_a$
+\end{tabular}\\
+See The \TeX book, p165.
+
+The space after \eg, meaning ``for example'', should not be a
+sentence-ending space. So \eg is correct, {\em e.g.} is not.  The provided
+\verb'\eg' macro takes care of this.
+
+When citing a multi-author paper, you may save space by using ``et alia'',
+shortened to ``\etal'' (not ``{\em et.\ al.}'' as ``{\em et}'' is a complete word.)
+However, use it only when there are three or more authors.  Thus, the
+following is correct: ``
+   Frobnication has been trendy lately.
+   It was introduced by Alpher~\cite{Alpher02}, and subsequently developed by
+   Alpher and Fotheringham-Smythe~\cite{Alpher03}, and Alpher \etal~\cite{Alpher04}.''
+
+This is incorrect: ``... subsequently developed by Alpher \etal~\cite{Alpher03} ...''
+because reference~\cite{Alpher03} has just two authors.  If you use the
+\verb'\etal' macro provided, then you need not worry about double periods
+when used at the end of a sentence as in Alpher \etal.
+
+For this citation style, keep multiple citations in numerical (not
+chronological) order, so prefer \cite{Alpher03,Alpher02,Authors14} to
+\cite{Alpher02,Alpher03,Authors14}.
+
+
+\begin{figure*}
+\begin{center}
+\fbox{\rule{0pt}{2in} \rule{.9\linewidth}{0pt}}
+\end{center}
+   \caption{Example of a short caption, which should be centered.}
+\label{fig:short}
+\end{figure*}
+
+%------------------------------------------------------------------------
+\subsection{Formatting your paper}
+
+All text must be in a two-column format. The total allowable width of the
+text area is $6\frac78$ inches (17.5 cm) wide by $8\frac78$ inches (22.54
+cm) high. Columns are to be $3\frac14$ inches (8.25 cm) wide, with a
+$\frac{5}{16}$ inch (0.8 cm) space between them. The main title (on the
+first page) should begin 1.0 inch (2.54 cm) from the top edge of the
+page. The second and following pages should begin 1.0 inch (2.54 cm) from
+the top edge. On all pages, the bottom margin should be 1-1/8 inches (2.86
+cm) from the bottom edge of the page for $8.5 \times 11$-inch paper; for A4
+paper, approximately 1-5/8 inches (4.13 cm) from the bottom edge of the
+page.
+
+%-------------------------------------------------------------------------
+\subsection{Margins and page numbering}
+
+All printed material, including text, illustrations, and charts, must be kept
+within a print area 6-7/8 inches (17.5 cm) wide by 8-7/8 inches (22.54 cm)
+high.
+
+
+
+%-------------------------------------------------------------------------
+\subsection{Type-style and fonts}
+
+Wherever Times is specified, Times Roman may also be used. If neither is
+available on your word processor, please use the font closest in
+appearance to Times to which you have access.
+
+MAIN TITLE. Center the title 1-3/8 inches (3.49 cm) from the top edge of
+the first page. The title should be in Times 14-point, boldface type.
+Capitalize the first letter of nouns, pronouns, verbs, adjectives, and
+adverbs; do not capitalize articles, coordinate conjunctions, or
+prepositions (unless the title begins with such a word). Leave two blank
+lines after the title.
+
+AUTHOR NAME(s) and AFFILIATION(s) are to be centered beneath the title
+and printed in Times 12-point, non-boldface type. This information is to
+be followed by two blank lines.
+
+The ABSTRACT and MAIN TEXT are to be in a two-column format.
+
+MAIN TEXT. Type main text in 10-point Times, single-spaced. Do NOT use
+double-spacing. All paragraphs should be indented 1 pica (approx. 1/6
+inch or 0.422 cm). Make sure your text is fully justified---that is,
+flush left and flush right. Please do not place any additional blank
+lines between paragraphs.
+
+Figure and table captions should be 9-point Roman type as in
+Figures~\ref{fig:onecol} and~\ref{fig:short}.  Short captions should be centred.
+
+\noindent Callouts should be 9-point Helvetica, non-boldface type.
+Initially capitalize only the first word of section titles and first-,
+second-, and third-order headings.
+
+FIRST-ORDER HEADINGS. (For example, {\large \bf 1. Introduction})
+should be Times 12-point boldface, initially capitalized, flush left,
+with one blank line before, and one blank line after.
+
+SECOND-ORDER HEADINGS. (For example, { \bf 1.1. Database elements})
+should be Times 11-point boldface, initially capitalized, flush left,
+with one blank line before, and one after. If you require a third-order
+heading (we discourage it), use 10-point Times, boldface, initially
+capitalized, flush left, preceded by one blank line, followed by a period
+and your text on the same line.
+
+%-------------------------------------------------------------------------
+\subsection{Footnotes}
+
+Please use footnotes\footnote {This is what a footnote looks like.  It
+often distracts the reader from the main flow of the argument.} sparingly.
+Indeed, try to avoid footnotes altogether and include necessary peripheral
+observations in
+the text (within parentheses, if you prefer, as in this sentence).  If you
+wish to use a footnote, place it at the bottom of the column on the page on
+which it is referenced. Use Times 8-point type, single-spaced.
+
+
+%-------------------------------------------------------------------------
+\subsection{References}
+
+List and number all bibliographical references in 9-point Times,
+single-spaced, at the end of your paper. When referenced in the text,
+enclose the citation number in square brackets, for
+example~\cite{Authors14}.  Where appropriate, include the name(s) of
+editors of referenced books.
+
+\begin{table}
+\begin{center}
+\begin{tabular}{|l|c|}
+\hline
+Method & Frobnability \\
+\hline\hline
+Theirs & Frumpy \\
+Yours & Frobbly \\
+Ours & Makes one's heart Frob\\
+\hline
+\end{tabular}
+\end{center}
+\caption{Results.   Ours is better.}
+\end{table}
+
+%-------------------------------------------------------------------------
+\subsection{Illustrations, graphs, and photographs}
+
+All graphics should be centered.  Please ensure that any point you wish to
+make is resolvable in a printed copy of the paper.  Resize fonts in figures
+to match the font in the body text, and choose line widths which render
+effectively in print.  Many readers (and reviewers), even of an electronic
+copy, will choose to print your paper in order to read it.  You cannot
+insist that they do otherwise, and therefore must not assume that they can
+zoom in to see tiny details on a graphic.
+
+When placing figures in \LaTeX, it's almost always best to use
+\verb+\includegraphics+, and to specify the  figure width as a multiple of
+the line width as in the example below
+{\small\begin{verbatim}
+   \usepackage[dvips]{graphicx} ...
+   \includegraphics[width=0.8\linewidth]
+                   {myfile.eps}
+\end{verbatim}
+}
+
+
+%-------------------------------------------------------------------------
+\subsection{Color}
+
+Please refer to the author guidelines on the CVPR 2020 web page for a discussion
+of the use of color in your document.
+
+%------------------------------------------------------------------------
+
+%-------------------------------------------------------------------------
+
+
+\fi
+
+{\small
+\bibliographystyle{ieee_fullname}
+\bibliography{egbib}
+}
+
+\end{document}

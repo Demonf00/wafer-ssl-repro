@@ -1,0 +1,9 @@
+C 10% matched [c9ecb47d10]: legacy/unknown dataset identity; do not treat as a verified matched comparison.
+B 10% real U [4b410dce2a]: legacy/unknown dataset identity; do not treat as a verified matched comparison.
+B 100% [eda026abf6]: legacy/unknown dataset identity; do not treat as a verified matched comparison.
+D 100% [35a1c41363]: 3,631,920 labeled sample exposures per seed; compare against fixed-step schedule before making claims.
+The same test set is reused across training seeds; seed SD is not a confidence interval.
+Distinct protocol variants are not pooled. Hardware, unlabeled-source and training schedule differences confound descriptive comparisons.
+Matched controlled U is required at 10%; other parsed 10% SSL variants are shown separately and do not count toward matched coverage. 100% SSL uses real U. DINOv2 uses external pretraining; Dual-Head is a prototype.
+Summary-only D values and historical console logs are not original per-seed artifacts; raw archives supersede the D snapshot.
+Supplied plot images are included as illustrations only. A plots-only ZIP cannot establish seeds, mean/SD or numerical comparisons.
