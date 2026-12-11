@@ -141,7 +141,7 @@ def test_team_report_refresh_mixed_archives(tmp_path, monkeypatch):
     assert c_row.status=="Complete" and c_row.n==3
     assert first.is_dir() and second!=first
     assert (output/"latest.txt").read_text().strip()==str(second.relative_to(output))
-    assert (second/"fig5_matched_ssl.png").is_file()
+    assert (second/"fig5_ssl_comparison.png").is_file()
     assert (output/"models/model_C/Model_C_Report.pdf").is_file()
     assert not inv.condition.str.contains("uniform|reversed").any()
     assert (output/"archive_audit.csv").is_file()
@@ -171,7 +171,7 @@ def test_fixmatch_drive_export_windows_paths_and_plot_only(tmp_path,monkeypatch)
         z.writestr("fixmatch_matched/confusion_matrix.png",png.getvalue())
     audit=team.load(folder)
     s,_,_,_=team.summarize(audit)
-    b=s[(s.model=="B")&(s.condition=="10% matched")].iloc[0]
+    b=s[(s.model=="B")&(s.budget=="10%")].iloc[0]
     assert b.status=="Plots only" and b.n==0 and pd.isna(b.macro_f1_mean)
     assert audit["archive_audit"][0]["status"]=="Plots only"
     with zipfile.ZipFile(folder/"fixmatch_matched_raw.zip","w") as z:
@@ -186,4 +186,68 @@ def test_fixmatch_drive_export_windows_paths_and_plot_only(tmp_path,monkeypatch)
     assert len(audit["raw"])==3 and len(audit["supplied"])==1
     assert any("invalid JSON" in e for e in audit["errors"])
     assert any(k[:2]==("B","10% matched") for k in details)
-    assert len(team.CONDITIONS)==11
+    assert len(team.CONDITIONS)==9
+
+
+def test_team_report_routes_legacy_matched_and_preserves_real_u(tmp_path,monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT/"scripts"))
+    import generate_team_report as team
+    base=dict(method="fixmatch",label_fraction=.10000000000000002,
+              unlabeled_source=" Controlled ",controlled_prior={"mode":"Matched"})
+    assert team.condition(base)=="10% matched"
+    assert team.condition(dict(base,controlled_prior={"prior_mode":"matched"}))=="10% matched"
+    assert team.condition(dict(base,controlled_prior={}),"fixmatch_matched/seed42")=="10% matched (declared)"
+    assert team.condition(dict(base,unlabeled_source="real"),"fixmatch_matched/seed42")=="10% real U"
+    assert team.condition(dict(base,controlled_prior={"mode":"uniform"}),"fixmatch_matched/seed42")=="10% uniform"
+    root=tmp_path/"source";fixture_runs(root)
+    for p in root.rglob("protocol.json"):
+        proto=json.loads(p.read_text())
+        proto.update(method="fixmatch",backbone="resnet18",unlabeled_source="real")
+        proto.pop("controlled_prior")
+        p.write_text(json.dumps(proto))
+    for p in root.rglob("history.json"):
+        h=json.loads(p.read_text())
+        p.write_text(json.dumps([dict(h[0],epoch=i) for i in range(1,31)]))
+    folder=tmp_path/"team_results";folder.mkdir()
+    with zipfile.ZipFile(folder/"fixmatch_matched.zip","w") as z:
+        for p in root.rglob("*.json"):z.write(p,"fixmatch_matched/fixmatch-10pct/"+p.relative_to(root).as_posix())
+    audit=team.load(folder)
+    s,details,runs,warnings=team.summarize(audit)
+    assert len(audit["raw"])==3
+    assert s[(s.model=="B")&(s.condition=="10% real U")].iloc[0].status=="Complete"
+    assert len(s[(s.model=="B")&(s.budget=="10%")])==1
+    assert len(runs)==3 and any(k[:2]==("B","10% real U") for k in details)
+    inv=team.missing_inventory(s)
+    brow=inv[(inv.model=="B")&(inv.budget=="10%")].iloc[0]
+    assert brow.status=="Complete" and brow.u_protocol=="Real U" and brow.missing_seeds==""
+    assert not team.report_condition("B","10% reversed")
+    assert team.coverage_counts(s)==(1,3)
+    assert len(inv)==9
+    assert not (inv.status=="Review protocol").any()
+
+
+def test_final_scope_keeps_r10_control_out_of_primary_baseline(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT/"scripts"))
+    import generate_team_report as team
+    assert not team.report_condition("E","10%")
+    assert len(team.CONDITIONS)==9
+    source=tmp_path/"runs"
+    fixture_runs(source)
+    for p in source.rglob("protocol.json"):
+        obj=json.loads(p.read_text())
+        obj.update(method="supervised",backbone="resnet10",unlabeled_source="none",label_fraction=1.)
+        obj.pop("controlled_prior",None)
+        p.write_text(json.dumps(obj))
+    for p in source.rglob("history.json"):
+        h=json.loads(p.read_text())
+        p.write_text(json.dumps([dict(h[0],epoch=i) for i in range(1,31)]))
+    folder=tmp_path/"team_results"
+    folder.mkdir()
+    with zipfile.ZipFile(folder/"r10.zip","w") as z:
+        for p in source.rglob("*.json"):z.write(p,p.relative_to(source).as_posix())
+    scan=team.load(folder)
+    assert len(scan["raw"])==3
+    summary,details,runs,warnings=team.summarize(scan)
+    assert summary[(summary.model=="A")&(summary.budget=="100%")].iloc[0].status=="Missing"
+    assert not any(k[0]=="A" for k in details)
+    assert any("Supplemental ResNet-10" in w for w in warnings)

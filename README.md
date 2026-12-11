@@ -1,8 +1,8 @@
 # Wafer Catcher · Wafer SSL Reproducibility
 
-**CS7643 Group Project | WM-811K | 5 model families: supervised CNN, semi-/self-supervised CNN, pretrained Transformer**
+**CS7643 Group Project | WM-811K | 4 final-report model families: supervised CNN and semi-/self-supervised CNN (optional transformer experiments retained)**
 
-> **Status: research experiment and reporting pipeline.** Preliminary team runs exist; the complete standardized three-seed experiment suite has not yet been verified end-to-end. Dual-Head remains a **prototype**, not an exact published-paper reproduction.
+> **Status: research experiment and reporting pipeline.** As of December 11, 2026, all nine required four-model experiment groups (27 training stages) have three-seed results. The supplemental ResNet-10 supervised control has three seeds. Protocol differences remain; this is a descriptive comparison. Dual-Head remains a **prototype**, not an exact published-paper reproduction.
 
 ## Final report — how to run (start here)
 
@@ -25,7 +25,7 @@ Use the same prepared WM-811K data and split as the team. See [dataset setup](do
 
 ### Step 2 — Train ONLY your assigned model
 
-Run the two commands under your name, one at a time. **Do not run all five models.** Each command runs seeds 42, 123 and 456 sequentially. Results are saved automatically.
+Run the two commands under your name, one at a time. **Run only your assigned model.** Each command runs seeds 42, 123 and 456 sequentially. Results are saved automatically.
 
 #### A — Bao: ResNet-18
 
@@ -67,7 +67,7 @@ python scripts/run_report_experiments.py --profile core --only simclr_10pct --ex
 python scripts/run_report_experiments.py --profile full --only simclr_100pct --execute
 ```
 
-#### E — DINOv2 (owner TBD)
+#### Optional — DINOv2 (outside final-report scope)
 
 ```bash
 # 10% labeled
@@ -81,9 +81,9 @@ SimCLR automatically runs and reuses matching pretraining checkpoints. Defaults:
 
 **100% labeled means all labeled TRAIN examples are available, not validation/test data.** The default keeps the 200-step budget; if the team agrees to visit every labeled example each epoch, add `--full-pass` to the 100% commands only (much more compute). Do not mix schedules or change batch sizes without coordinating. At 100%, FixMatch/Dual-Head use real unlabeled data, not the controlled hidden-label pool used at 10%. SimCLR pretrains on 50,000 real unlabeled examples.
 
-### Step 3 — Scope: matched only
+### Step 3 — Scope: 10% and 100% labeled
 
-The final team report requires 10% and 100% labeled runs, three seeds each, plus SimCLR pretraining. For FixMatch and Dual-Head, only the **10% matched** controlled-U condition is required. At 100% they use real U. Uniform and reversed are archived optional research extensions; **do not run or submit them for this report**.
+The final team report requires 10% and 100% labeled runs, three seeds each, plus SimCLR pretraining. For FixMatch and Dual-Head, either matched controlled U or real U is accepted at 10%. At 100%, real U is the usual setup. The report records actual U protocols and keeps different variants separate; comparisons are descriptive. Uniform and reversed are archived optional research extensions; **do not run or submit them for this report**.
 
 ### Step 4 — Results are saved automatically
 
@@ -133,12 +133,12 @@ ZIP your completed run folders from `runs/report/` (preserve the folder names). 
 | Member | Results to share |
 |---|---|
 | Bao | ResNet-18 10% + 100% |
-| Susan | FixMatch 10% matched + 100% |
-| Gao | Dual-Head 10% matched + 100% |
+| Susan | FixMatch 10% + 100% |
+| Gao | Dual-Head 10% + 100% |
 | Fred | SimCLR pretraining + 10% + 100% |
-| DINOv2 owner | DINOv2 10% + 100% |
 
-Use the filenames `model_A.zip`, `model_B.zip`, `model_C.zip`, `model_D.zip`, `model_E.zip` if possible. Include all three seeds for each assigned condition.
+
+Use the filenames `model_A.zip`, `model_B.zip`, `model_C.zip`, `model_D.zip` if possible. Include all three seeds for each assigned condition.
 
 ### Step 7 — Report owner only: one-command report refresh
 
@@ -148,7 +148,7 @@ Keep all team result ZIPs in `team_results/` (original filenames are fine; neste
 python scripts/generate_team_report.py
 ```
 
-Open **`reports/team_report/Team_Report.pdf`** for cross-model comparisons and all individual model sections. Standalone reports and PNG/PDF figures for A–E are under **`reports/team_report/models/model_A/`** through `model_E/`. The report requires 11 conditions (33 training stages) and excludes uniform/reversed. The generated snapshot folder printed by the command contains individual PNG/PDF figures, CSVs, and protocol warnings. Missing data stays missing; earlier console logs and Model D's supplied historical aggregate are identified separately from original runs.
+Open **`reports/team_report/Team_Report.pdf`** for cross-model comparisons and all individual model sections. Standalone reports and PNG/PDF figures for A–D are under **`reports/team_report/models/model_A/`** through `model_D/`. The report requires 9 model/budget groups (27 training stages) and excludes uniform/reversed and DINOv2. The extra supervised ResNet-10 control is analyzed separately from Bao's ResNet-18 baseline. A complete three-seed real-U or matched-U variant satisfies the 10% SSL group without a duplicate missing row. The generated snapshot folder printed by the command contains individual PNG/PDF figures, CSVs, and protocol warnings. Missing data stays missing; earlier console logs and Model D's supplied historical aggregate are identified separately from original runs.
 
 Google Drive exports with nested folders and Windows separators are supported. A ZIP containing only PNGs is included as supplied illustrations, not as verified seed metrics. If a ZIP seems unrecognized, run:
 
@@ -157,6 +157,8 @@ python scripts/generate_team_report.py --audit-only
 ```
 
 Check the printed archive/run counts and warnings, or `reports/team_report/archive_audit.csv` and `warnings.txt` after full generation. Each numerical run needs the original protocol.json, history.json and test_metrics.json in the same seed folder (pretraining has no test metrics).
+
+Gao's December 10 Dual-Head 100% JSON archive is backed up under `paper/data/evidence/core/`; the December 11 ResNet-10 control is in `paper/data/evidence/supplemental/`. The report generator reads both automatically (local same-name archives take precedence). No checkpoints are committed. See `paper/` for the updated LaTeX report and figures.
 
 When anyone sends additional results, place the ZIP in `team_results/` and run the **same command again**. It rebuilds the report, preserves previous snapshots, and never retrains models or overwrites input files. Prefer original run ZIPs; overlapping raw/exported cohorts are not counted twice. Different protocol variants stay separate.
 
@@ -173,7 +175,7 @@ The original `scripts/report_figures.py` remains available for individual raw-ru
 ### Final checklist
 
 - [ ] Run your assigned model: 10% and 100%, three seeds each.
-- [ ] FixMatch/Dual-Head: 10% matched and 100% only.
+- [ ] FixMatch/Dual-Head: 10% and 100%, with the actual U protocol recorded.
 - [ ] Generate your own figures and check results.
 - [ ] Send your result ZIP and retain checkpoints.
 - [ ] Report owner: combine all ZIPs and generate final figures/tables.
@@ -184,12 +186,12 @@ The original `scripts/report_figures.py` remains available for individual raw-ru
 
 ## Research question
 
-How much can unlabeled wafer data improve classification of rare defects under severe class imbalance, using matched controlled-U priors at 10% labeled and real U at 100% labeled?
+How much can unlabeled wafer data improve classification of rare defects under severe class imbalance, under the observed unlabeled-data protocols?
 
 
 ## Testable hypothesis
 
-**H1 (benefit under matched priors):** At the same labeled budget, semi-supervised methods will improve minority-class macro-F1 over a supervised ResNet baseline when labeled and unlabeled class priors are matched.
+**Original H1 (benefit under matched priors; not directly tested when protocols differ):** At the same labeled budget, semi-supervised methods will improve minority-class macro-F1 over a supervised ResNet baseline when labeled and unlabeled class priors are matched.
 
 **Optional future extension H2 (sensitivity to prior shift; not required in final report):** The gain from FixMatch-style pseudo-labeling will decrease as the unlabeled class prior moves away from the labeled prior.
 

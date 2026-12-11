@@ -1,6 +1,6 @@
 # Final-report experiment and figure workflow
 
-> Current team scope: 10% and 100% labeled, three seeds, matched-only at 10% for SSL. Uniform/reversed, scarcity and resampling commands below are optional historical extensions, not required deliverables. For the current one-command team report use `python scripts/generate_team_report.py` (see README). It creates individual model reports and cross-model comparisons.
+> Current team scope: 10% and 100% labeled, three seeds, real U or matched controlled U accepted at 10% for SSL. Uniform/reversed, scarcity and resampling commands below are optional historical extensions, not required deliverables. For the current one-command team report use `python scripts/generate_team_report.py` (see README). It creates individual model reports and cross-model comparisons.
 
 This is the runnable companion to the group report plan. Run from the repo root
 in the existing CUDA Python environment (Windows PowerShell examples below).
@@ -71,7 +71,7 @@ All plots are saved as 300 DPI PNG and vector PDF, with underlying CSVs:
 - Fig 2: headline comparison (macro-F1, balanced accuracy, rare macro-F1).
 - Fig 3: per_class_f1_recall_precision (min–max whiskers) and class_heatmap (F1, recall, precision).
 - Fig 4: row-normalized pooled confusion_matrix, count and normalized CSVs.
-- Fig 5: prior_shift_sensitivity and prior_shift_paired.csv (matched/shifted seed pairs, retention, duplication).
+- Fig 5: current team report compares 10% supervised and SSL with actual U protocols labeled; historical prior-shift plots are optional.
 - Fig 6: per-group training_curves with validation-best epoch marked, learning_comparison (seed mean ± SD).
 - Fig 7: label_budget curves, separated by real/controlled U and configuration.
 - Fig 8: compute_vs_accuracy where runtime is recorded; includes SimCLR pretraining where known.
