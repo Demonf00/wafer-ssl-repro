@@ -1,0 +1,1 @@
+Recorded seed, split seed, test size, CPU device and step budget agree. Legacy artifacts lack split fingerprints; descriptive comparison, not a causal isolation of the dual heads.

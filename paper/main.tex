@@ -14,7 +14,7 @@
 \newif\ifshowrubric
 \showrubrictrue
 \newif\ifshowformatguidance
-\showformatguidancefalse
+\showformatguidancetrue
 
 
 % If you comment hyperref and then uncomment it, you should delete
@@ -150,12 +150,14 @@ ResNet-18 & 100\% & $80.02\pm1.06$ & $77.85\pm1.90$ & $96.56\pm0.09$ & $79.31\pm
 FixMatch & 10\% & $75.73\pm3.19$ & $71.53\pm2.89$ & $95.83\pm0.39$ & $78.33\pm3.47$\\
 FixMatch & 100\% & $77.17\pm2.00$ & $72.07\pm3.00$ & $96.03\pm0.19$ & $78.12\pm5.13$\\
 Dual-Head & 10\% & $78.70\pm1.06$ & $77.18\pm2.26$ & $96.07\pm0.21$ & $81.40\pm1.14$\\
-Dual-Head & 100\% & & & &\\
+Dual-Head & 100\% & $76.79\pm0.64$ & $73.04\pm2.33$ & $95.88\pm0.12$ & $78.53\pm0.11$\\
 SimCLR & 10\% & $77.85\pm1.25$ & $75.96\pm2.48$ & $96.36\pm0.13$ & $78.74\pm2.00$\\
 SimCLR & 100\% & $88.84\pm0.60$ & $87.69\pm0.56$ & $97.93\pm0.06$ & $88.67\pm1.40$\\
+\midrule
+ResNet-10 (control) & 100\% & $76.74\pm1.18$ & $75.77\pm3.82$ & $96.16\pm0.08$ & $78.94\pm2.95$\\
 \bottomrule
 \end{tabular}
-\caption{Test performance in percent (mean $\pm$ sample SD, three seeds). FixMatch uses real U; Dual-Head at 10\% uses matched controlled U. SimCLR at 100\% uses full-pass fine-tuning. The missing result is left blank.}
+\caption{Test performance in percent (mean $\pm$ sample SD, three seeds). FixMatch uses real U; Dual-Head uses matched controlled U at 10\% and real U at 100\%. SimCLR at 100\% uses full-pass fine-tuning. The final row is an additional same-backbone control, not part of the ResNet-18 average.}
 \label{tab:results}
 \end{table*}
 
@@ -178,7 +180,9 @@ The three-seed experiments used 5,000 real unlabeled maps at both label budgets.
 \subsection{Dual-Head CNN}
 At 10\% labeled data, the prototype achieved 78.70\% macro-F1 with 4,096 controlled-matched unlabeled maps. Rare-class F1 was 81.40\%, compared with 79.76\% for ResNet-18. This is a small improvement on the three rarest classes, although overall macro-F1 did not improve. Mean Scratch F1 was 49.64\% and Loc F1 was 61.35\%. The backbone and unlabeled pools differ, so we cannot attribute these differences solely to the dual heads.
 
-% TODO (Model C): 100% labeled experiment and interpretation.
+With 100\% labeled data and 4,096 real unlabeled maps, Dual-Head achieved $76.79\pm0.64\%$ macro-F1 and $78.53\pm0.11\%$ rare-class F1. Both were lower than at 10\% labels. Since the unlabeled pool also changed from controlled matched to real U, this difference does not establish that additional labels hurt performance.
+
+We also trained a supervised ResNet-10 control at 100\% labels to better account for the backbone difference. Both CPU experiments used seeds 42, 123 and 456, data seed 42, 30 epochs and 200 steps per epoch. The control achieved $76.74\pm1.18\%$ macro-F1, nearly the same as Dual-Head. Scratch F1 was higher for Dual-Head (47.21\% versus 36.69\%), but balanced accuracy and rare-class macro-F1 were lower. Thus, the dual-head configuration helped some defect patterns without yielding a clear overall advantage. The old protocols do not include sample-ID fingerprints, so this remains a descriptive comparison rather than a fully controlled ablation.
 
 
 
@@ -187,7 +191,7 @@ We pretrained a ResNet-18 encoder with 50,000 real unlabeled wafers, using three
 
 \begin{figure*}[t]
 \centering\includegraphics[width=.94\textwidth]{per_class.pdf}
-\caption{Mean per-class F1 at the 10\% label budget. Classes are ordered by training frequency.}
+\caption{Mean per-class F1 at both label budgets. Classes are ordered by training frequency.}
 \label{fig:class}
 \end{figure*}
 
@@ -253,7 +257,7 @@ Briefly discuss potential future work that the research community could focus on
 
 \fi
 
-At 10\% labels, the supervised model remains competitive. Dual-Head has a slightly higher rare-class F1, but none of the three unlabeled-data methods exceeds the supervised mean overall macro-F1. Scratch and Loc remain difficult. Validation scores generally improve with training, although some runs fluctuate. Validation-based checkpoint selection does not rule out overfitting or establish generalization to new manufacturing lots.
+At 10\% labels, the supervised model remains competitive. Dual-Head has a slightly higher rare-class F1, but none of the three unlabeled-data methods exceeds the supervised mean overall macro-F1. Scratch and Loc remain difficult. At 100\% labels, the additional ResNet-10 control suggests that the dual-head design does not clearly improve overall macro-F1 under the recorded training schedule, although Scratch F1 improves. Validation scores generally improve with training, although some runs fluctuate. Validation-based checkpoint selection does not rule out overfitting or establish generalization to new manufacturing lots.
 
 There are several limitations. Older FixMatch and Dual-Head artifacts lack the dataset fingerprints present in supervised and SimCLR runs. Real and controlled U pools differ in composition and size. SimCLR at 100\% uses a larger compute budget. We cannot isolate the effect of the learning method from these differences. Some rare test classes have very few examples; seed variability does not measure uncertainty for a new population. We did not complete the original prior-shift sweep or a lot-disjoint evaluation. Future work could compare methods using the same number of training steps and unlabeled samples, investigate class-specific pseudo-label accuracy, and evaluate generalization to new manufacturing lots.
 
@@ -273,7 +277,7 @@ Student Name & Contributed Aspects & Details\\
 \midrule
 Mengdi Bao & Supervised learning & ResNet-18 experiments and result visualizations.\\
 Qijue Chen & Semi-supervised learning & FixMatch experiments, plotting notebook and Approach draft.\\
-Tuo Gao & Semi-supervised learning & Dual-Head CNN prototype experiments and analysis.\\
+Tuo Gao & Semi-supervised learning & Dual-Head CNN prototype experiments, ResNet-10 control and analysis.\\
 Fumin Zhao & Self-supervised learning & SimCLR experiments, shared training/reporting pipeline and result consolidation.\\
 \bottomrule
 \end{tabular}

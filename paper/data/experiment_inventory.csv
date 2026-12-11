@@ -1,0 +1,10 @@
+owner,model,condition,budget,u_protocol,variant,status,n,received_seeds,missing_seeds,evidence,source,needed
+Bao,A,10%,10%,None,2f739c3824,Complete,3,"42,123,456",,exported per-seed CSV,model_A.zip,None for target seed coverage; seed-42 best.pt + protocol for Fig. 10; raw folders preferred for reproducibility
+Bao,A,100%,100%,None,99be8a790e,Complete,3,"42,123,456",,exported per-seed CSV,model_A.zip,None for target seed coverage; raw folders preferred for reproducibility
+Susan,B,10% real U,10%,Real U,4b410dce2a,Complete,3,"42,123,456",,raw JSON,fixmatch_matched-20261208T021928Z-1-001.zip,None for target seed coverage
+Susan,B,100%,100%,Real U (check protocol),eda026abf6,Complete,3,"42,123,456",,raw JSON,Plot Examples-20261207T163110Z-1-001.zip,None for target seed coverage
+Gao,C,10% matched,10%,Matched controlled U,c9ecb47d10,Complete,3,"42,123,456",,raw JSON,Dual Head-20261207T163114Z-1-001.zip!Dual Head/results/results_bundle.zip,None for target seed coverage
+Gao,C,100%,100%,Real U (check protocol),8c3e8fb5e6,Complete,3,"42,123,456",,raw JSON,gao_dualhead_100_dec10.zip,None for target seed coverage
+Fred,D,10%,10%,SimCLR pretrained,cc1148693d,Complete,3,"42,123,456",,raw JSON,model_D.zip,None for target seed coverage
+Fred,D,100%,100%,SimCLR pretrained,35a1c41363,Complete,3,"42,123,456",,raw JSON,model_D.zip,None for target seed coverage
+Fred,D,pretrain,pretrain,Real U,4ccecc16f9,Complete,3,"42,123,456",,raw JSON,model_D.zip,None for target seed coverage

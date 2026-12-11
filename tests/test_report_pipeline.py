@@ -186,7 +186,7 @@ def test_fixmatch_drive_export_windows_paths_and_plot_only(tmp_path,monkeypatch)
     assert len(audit["raw"])==3 and len(audit["supplied"])==1
     assert any("invalid JSON" in e for e in audit["errors"])
     assert any(k[:2]==("B","10% matched") for k in details)
-    assert len(team.CONDITIONS)==11
+    assert len(team.CONDITIONS)==9
 
 
 def test_team_report_routes_legacy_matched_and_preserves_real_u(tmp_path,monkeypatch):
@@ -222,5 +222,32 @@ def test_team_report_routes_legacy_matched_and_preserves_real_u(tmp_path,monkeyp
     assert brow.status=="Complete" and brow.u_protocol=="Real U" and brow.missing_seeds==""
     assert not team.report_condition("B","10% reversed")
     assert team.coverage_counts(s)==(1,3)
-    assert len(inv)==11
+    assert len(inv)==9
     assert not (inv.status=="Review protocol").any()
+
+
+def test_final_scope_keeps_r10_control_out_of_primary_baseline(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT/"scripts"))
+    import generate_team_report as team
+    assert not team.report_condition("E","10%")
+    assert len(team.CONDITIONS)==9
+    source=tmp_path/"runs"
+    fixture_runs(source)
+    for p in source.rglob("protocol.json"):
+        obj=json.loads(p.read_text())
+        obj.update(method="supervised",backbone="resnet10",unlabeled_source="none",label_fraction=1.)
+        obj.pop("controlled_prior",None)
+        p.write_text(json.dumps(obj))
+    for p in source.rglob("history.json"):
+        h=json.loads(p.read_text())
+        p.write_text(json.dumps([dict(h[0],epoch=i) for i in range(1,31)]))
+    folder=tmp_path/"team_results"
+    folder.mkdir()
+    with zipfile.ZipFile(folder/"r10.zip","w") as z:
+        for p in source.rglob("*.json"):z.write(p,p.relative_to(source).as_posix())
+    scan=team.load(folder)
+    assert len(scan["raw"])==3
+    summary,details,runs,warnings=team.summarize(scan)
+    assert summary[(summary.model=="A")&(summary.budget=="100%")].iloc[0].status=="Missing"
+    assert not any(k[0]=="A" for k in details)
+    assert any("Supplemental ResNet-10" in w for w in warnings)

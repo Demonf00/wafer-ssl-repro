@@ -12,8 +12,8 @@ RARE=['Near-full','Donut','Random']
 METHODS={'supervised':'A','fixmatch':'B','dualhead':'C','simclr-finetune':'D','simclr-pretrain':'D','dinov2':'E'}
 METRICS=['macro_f1','balanced_accuracy','accuracy','macro_precision','macro_recall','defect_macro_f1','rare_macro_f1','rare_macro_recall','labeled_samples_seen','elapsed_seconds','total_elapsed_seconds']
 TARGET={42,123,456}
-CONDITIONS=[('A','10%'),('A','100%'),('B','10%'),('B','100%'),('C','10%'),('C','100%'),('D','10%'),('D','100%'),('D','pretrain'),('E','10%'),('E','100%')]
-NAMES={'A':'Supervised','B':'FixMatch','C':'Dual-Head','D':'SimCLR','E':'DINOv2'}
+CONDITIONS=[('A','10%'),('A','100%'),('B','10%'),('B','100%'),('C','10%'),('C','100%'),('D','10%'),('D','100%'),('D','pretrain')]
+NAMES={'A':'Supervised','B':'FixMatch','C':'Dual-Head','D':'SimCLR'}
 
 def condition(p, path=''):
     """Route by numerical budget and actual U protocol; archive names are weak evidence."""
@@ -142,6 +142,7 @@ def scan(z, source, out):
             comparable={k:v for k,v in cfg.items() if k not in ('seed','output','data_dir','init_backbone','workers')}
             row['variant']=protocol_keys(p)[0] if cfg else stable_id([protocol_keys(p)[0],len(h),float(row['steps']) if row['steps'] is not None else None])
             row['data_seed']=p.get('data_seed')
+            row['backbone']=p.get('backbone')
             row['unlabeled_source']=p.get('unlabeled_source')
             row['prior_mode']=(cp.get('mode') or cp.get('prior_mode') or p.get('prior_mode') or cfg.get('prior_mode'))
             row['label_fraction']=p.get('label_fraction')
@@ -185,7 +186,7 @@ def scan(z, source, out):
                 if int(row.get('epochs',0))!=int((p.get('run_config') or {}).get('epochs',p.get('epochs',30))):
                     out['errors'].append(f'{source}: excluded non-standard epoch count for {gid} seed {rr.seed}')
                     continue
-                row.update(model=a,condition=c,source=source,artifact='exported per-seed CSV',checkpoint=False,variant=(protocol_keys(p)[0] if p.get('run_config') else stable_id([protocol_keys(p)[0],int(row['epochs']),(p.get('run_config') or {}).get('steps_per_epoch', next((float(v) for v in hist.loc[(hist.group==gid)&(hist.seed==rr.seed),'train.steps'].dropna().tolist() if pd.notna(v)),None) if not hist.empty and 'train.steps' in hist else None)])) if p else 'export-'+str(gid),steps=(p.get('run_config') or {}).get('steps_per_epoch'),split_hashes=p.get('split_hashes'),label_hash=p.get('label_hash'),labeled_ids_hash=p.get('labeled_ids_hash'));rows.append(row)
+                row.update(model=a,condition=c,backbone=p.get('backbone',row.get('backbone')),source=source,artifact='exported per-seed CSV',checkpoint=False,variant=(protocol_keys(p)[0] if p.get('run_config') else stable_id([protocol_keys(p)[0],int(row['epochs']),(p.get('run_config') or {}).get('steps_per_epoch', next((float(v) for v in hist.loc[(hist.group==gid)&(hist.seed==rr.seed),'train.steps'].dropna().tolist() if pd.notna(v)),None) if not hist.empty and 'train.steps' in hist else None)])) if p else 'export-'+str(gid),steps=(p.get('run_config') or {}).get('steps_per_epoch'),split_hashes=p.get('split_hashes'),label_hash=p.get('label_hash'),labeled_ids_hash=p.get('labeled_ids_hash'));rows.append(row)
             if not rows:continue
             if len(rows)!=len(g) or len({row['variant'] for row in rows})!=1:
                 out['errors'].append(f'{source}: inconsistent exported cohort {gid}; excluded rather than mixing pooled matrices')
@@ -204,9 +205,12 @@ def scan(z, source, out):
         raw_runs=after[0]-before[0],export_groups=after[1]-before[1],supplied_plots=after[2]-before[2],
         status='Parsed' if after[:2]!=before[:2] else 'Plots only' if after[2]!=before[2] else 'No usable results'))
 
-def load(folder):
+def load(folder, archived=None):
     out={'raw':[],'exports':[],'dataset':[],'qualitative':None,'qualitative_source':'','checkpoint_refs':[],'errors':[],'supplied':[],'archive_audit':[]}
-    for p in sorted(Path(folder).glob('*.zip')):
+    paths=sorted(Path(folder).glob('*.zip'))
+    if archived is not None:
+        paths += [p for p in sorted(Path(archived).glob('*.zip')) if p.name not in {q.name for q in paths}]
+    for p in paths:
         try:
             with zipfile.ZipFile(p) as z:scan(z,p.name,out)
         except Exception as e:
@@ -234,6 +238,9 @@ def summarize(out):
     # Prefer raw artifacts over exports of the same condition, but never merge variants.
     for x in out['raw']:
         r=x['row'];
+        if r['model']=='A' and r.get('backbone')=='resnet10':
+            warnings.append(f"Supplemental ResNet-10 control excluded from ResNet-18 main cohort: {r['source']} seed {r['seed']}")
+            continue
         if not report_condition(r['model'],r['condition']):
             warnings.append(f"Out of scope: {r['source']}!{r.get('run_path','')} seed {r['seed']} classified as {r['model']} {r['condition']}")
             continue
@@ -245,6 +252,9 @@ def summarize(out):
     for x in out['exports']:
         if not x['rows']:continue
         r=x['rows'][0];k=(r['model'],r['condition'],r['variant']);
+        if r['model']=='A' and r.get('backbone')=='resnet10':
+            warnings.append(f'Supplemental ResNet-10 export excluded from ResNet-18 main cohort: {r["source"]}')
+            continue
         if not report_condition(*k[:2]):
             warnings.append(f'Out of scope exported group: {r["source"]} {k[:2]}')
             continue
@@ -312,7 +322,7 @@ def main_plot(df):
                     ax.text(min(v+.025,.99),y,f'{v:.3f} (n={int(r.n)})',va='center',fontsize=8)
                 else:ax.text(.02,y,'Missing' if len(g)==0 else 'Variants (see Fig. 7)',va='center',fontsize=8,color='#777')
         ax.set_xlim(0,1.28);ax.set_title(title);ax.set_xlabel('Score');ax.grid(axis='x',alpha=.18)
-    axes[0].set_yticks(range(5),[f'{a} {NAMES[a]}' for a in NAMES]);axes[0].invert_yaxis()
+    axes[0].set_yticks(range(len(NAMES)),[f'{a} {NAMES[a]}' for a in NAMES]);axes[0].invert_yaxis()
     fig.suptitle('Fig. 2 | Provisional model comparison — mean ± sample SD')
     fig.text(.5,.015,'Light = 10%; dark = 100%. U protocols differ (see coverage and Fig. 5); comparisons are descriptive.',ha='center',fontsize=9)
     fig.tight_layout(rect=[0,.05,1,.93]);return fig
@@ -350,8 +360,7 @@ def learning_plot(details, include_logs=True):
         for ax,m in zip(axes,['val.macro_f1','train.loss']):
             if m not in f:continue
             agg=f.groupby('epoch')[m].agg(['mean','std']);xx=agg.index.to_numpy(float);mu=agg['mean'].to_numpy(float);sd=agg['std'].to_numpy(float);style='--' if '100%' in c else '-';ax.plot(xx,mu,style,label=label,color=COLORS[a]);ax.fill_between(xx,mu-sd,mu+sd,color=COLORS[a],alpha=.10)
-    if include_logs and not any(a=='B' and c=='10% matched' for a,c,v in details):axes[0].plot(range(1,31),B_CURVE,':',color=COLORS['B'],label='B 10% seed 42 log')
-    if include_logs and not any(a=='E' for a,c,v in details):axes[0].plot(range(1,31),E_CURVE,':',color=COLORS['E'],label='E log (budget/seed unknown)')
+    if include_logs and not any(a=='B' and slot(a,c)=='10%' for a,c,v in details):axes[0].plot(range(1,31),B_CURVE,':',color=COLORS['B'],label='B 10% seed 42 log')
     axes[0].set_title('Validation macro-F1');axes[1].set_title('Training loss (objectives differ)')
     for ax in axes:ax.set_xlabel('Epoch');ax.grid(alpha=.18);ax.legend(fontsize=7,loc='best')
     fig.suptitle('Fig. 6 | Learning curves — mean ± SD where available');fig.tight_layout();return fig
@@ -367,7 +376,7 @@ def acceptance_plot(details):
     fig,ax=plt.subplots(figsize=(8,3.2));n=0
     for (a,c,v),g in details.items():
         f=pd.DataFrame(g['hist']);m='train.pseudo_label_acceptance'
-        if m not in f or not f[m].notna().any():continue
+        if a not in 'BC' or m not in f or not f[m].notna().any():continue
         t=f.groupby('epoch')[m].agg(['mean','std']);x=t.index.to_numpy(float);mu=t['mean'].to_numpy(float);sd=t['std'].to_numpy(float);ax.plot(x,mu,label=a+' '+c,color=COLORS[a]);ax.fill_between(x,mu-sd,mu+sd,alpha=.12,color=COLORS[a]);n+=1
     if not n:plt.close(fig);return missing_figure('Fig. 9 — Pseudo-label diagnostics','MISSING: acceptance histories and class-level pseudo-label diagnostics.')
     ax.set_ylim(0,1.03);ax.set_xlabel('Epoch');ax.set_ylabel('Acceptance rate');ax.set_title('Fig. 9 | Aggregate pseudo-label acceptance (partial)');ax.legend();ax.grid(alpha=.18);fig.tight_layout();return fig
@@ -375,10 +384,10 @@ def acceptance_plot(details):
 def budget_plot(df):
     fig,ax=plt.subplots(figsize=(8,3.2))
     for a in NAMES:
-        for b in ['1%','5%','10%','25%','100%']:
+        for b in ['10%','100%']:
             g=df[(df.model==a)&(df.budget==b)&df.macro_f1_mean.notna()]
             for _,r in g.iterrows():ax.errorbar(int(b[:-1]),r.macro_f1_mean,yerr=r.macro_f1_std if pd.notna(r.macro_f1_std) else None,fmt='o',color=COLORS[a],capsize=3,label=a+' '+r.condition+' ['+str(r.variant)[:6]+']')
-    ax.set_xscale('log');ax.set_xticks([1,5,10,25,100],['1%','5%','10%','25%','100%']);ax.set_ylabel('Macro-F1');ax.set_xlabel('Labeled training budget');ax.set_title('Fig. 7 | Available label-budget conditions (descriptive)')
+    ax.set_xscale('log');ax.set_xticks([10,100],['10%','100%']);ax.set_ylabel('Macro-F1');ax.set_xlabel('Labeled training budget');ax.set_title('Fig. 7 | Available label-budget conditions (descriptive)')
     if ax.get_legend_handles_labels()[0]:ax.legend(ncol=2,fontsize=8)
     ax.grid(alpha=.18);fig.tight_layout();return fig
 
@@ -696,9 +705,10 @@ def main(argv=None):
     output=args.output.resolve();output.mkdir(parents=True,exist_ok=True)
     stamp=datetime.now().strftime('%Y%m%d-%H%M%S-%f')
     out=output/'snapshots'/stamp;out.mkdir(parents=True)
-    scan_result=load(folder)
+    scan_result=load(folder, ROOT/'paper/data/evidence/core')
     routing=pd.DataFrame([{k:x['row'].get(k) for k in ('source','run_path','model','condition','seed','label_fraction','unlabeled_source','prior_mode','variant')} for x in scan_result['raw']],columns=['source','run_path','model','condition','seed','label_fraction','unlabeled_source','prior_mode','variant'])
-    routing['included']= [report_condition(a,c) for a,c in zip(routing.model,routing.condition)]
+    routing['backbone']=[x['row'].get('backbone') for x in scan_result['raw']]
+    routing['included']= [report_condition(a,c) and not (a=='A' and b=='resnet10') for a,c,b in zip(routing.model,routing.condition,routing.backbone)]
     routing.to_csv(out/'run_routing.csv',index=False)
     pd.DataFrame(scan_result['archive_audit'],columns=['archive','status','protocol_files','raw_runs','export_groups','supplied_plots']).to_csv(out/'archive_audit.csv',index=False)
     for item in scan_result['archive_audit']:
@@ -741,7 +751,7 @@ def main(argv=None):
             if pd.notna(exposure):warning_lines.append(f'D 100% [{str(x.variant)[:10]}]: {exposure:,.0f} labeled sample exposures per seed; compare against fixed-step schedule before making claims.')
     warning_lines.extend(['The same test set is reused across training seeds; seed SD is not a confidence interval.',
         'Distinct protocol variants are not pooled. Hardware, unlabeled-source and training schedule differences confound descriptive comparisons.',
-        'Real U and matched controlled U are accepted for 10% SSL. Their protocol differences are reported, not treated as missing data. 100% SSL generally uses real U. DINOv2 uses external pretraining; Dual-Head is a prototype.',
+        'Real U and matched controlled U are accepted for 10% SSL. Their protocol differences are reported, not treated as missing data. 100% SSL generally uses real U. DINOv2 is outside the final report scope; Dual-Head is a prototype.',
         'Summary-only D values and historical console logs are not original per-seed artifacts; raw archives supersede the D snapshot.',
         'Supplied plot images are included as illustrations only. A plots-only ZIP cannot establish seeds, mean/SD or numerical comparisons.'])
     (out/'warnings.txt').write_text('\n'.join(warning_lines)+'\n',encoding='utf8')
@@ -755,7 +765,7 @@ def main(argv=None):
             f'Complete experiment groups: {complete}/{len(CONDITIONS)}. Each model/budget slot requires three seeds in one artifact-backed group; {summary_only} additional slots have summary-only evidence.',
             'Real U and matched controlled U are accepted and labeled separately. Protocol differences limit attribution of performance differences.',
             'Target seeds: 42, 123, 456. Missing means not received or not verifiable, not necessarily not trained.',
-            'Input archives: '+(', '.join(p.name for p in sorted(folder.glob('*.zip'))) or 'None'),
+            'Input archives: '+(', '.join(q['archive'] for q in scan_result['archive_audit'] if '!' not in q['archive']) or 'None'),
             'Read the experiment inventory for exact missing seeds and owner actions. No blank metric is imputed.',
             'This is a preliminary descriptive report. Verify shared split hashes, label budgets, compute schedules and U pool sizes before making comparative or causal claims.',
             'Fig. 10: '+rep_note,
@@ -793,6 +803,11 @@ def main(argv=None):
             fig=image_page('Appendix | Supplied FixMatch wafer predictions',q,'Qualitative seed-42 example from teammate archive; not an aggregate metric. Source: '+scan_result['qualitative_source'])
         else:fig=missing_figure('Appendix — qualitative wafer examples','Missing: supplied prediction figure. Use fixed held-out IDs and seed 42.')
         figure_page(pdf,out,'appendix_wafer_predictions',fig)
+        from resnet10_control import analysis as analyze_control
+        control_fig, control_note = analyze_control(scan_result, details, folder, ROOT/'paper/data/evidence/supplemental', out, load)
+        if control_fig is not None:
+            figure_page(pdf,out,'resnet10_control',control_fig)
+            pdf.savefig(text_page('Supplemental control — interpretation',[control_note]));plt.close('all')
         write_model_reports(pdf,out,summary,details,scan_result)
         # Dynamic owner handoff, never stale prose copied from the old PDF.
         handoff=[f"{q.owner} / {q.model} {q.condition} [{q.variant}]: {q.needed}" for q in inventory.itertuples() if q.needed!='None for target seed coverage']
